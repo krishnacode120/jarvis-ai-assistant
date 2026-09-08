@@ -5,6 +5,10 @@ from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QRadialGradient
 from PyQt5.QtWidgets import QWidget
 
+TICKS = tuple((math.cos(math.radians(tick * 5)), math.sin(math.radians(tick * 5)),
+               10 if tick % 6 == 0 else 4) for tick in range(72))
+SIGNAL_SHAPE = tuple(0.3 + 0.7 * abs(math.sin(index * 1.7)) for index in range(44))
+
 
 class Reactor(QWidget):
     def __init__(self, parent=None):
@@ -18,16 +22,28 @@ class Reactor(QWidget):
         self.animation.start(33)
 
     def _animate(self):
-        if self.isVisible():
-            self.phase = (self.phase + (1.1 if self.mode != "muted" else 0.15)) % 360
-            self.update()
+        active = self.window().isActiveWindow() and self.mode in ("listening", "speaking", "processing")
+        interval = 33 if active else 100
+        if self.animation.interval() != interval:
+            self.animation.setInterval(interval)
+        self.phase = (self.phase + (1.1 if self.mode != "muted" else 0.15)) % 360
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.animation.start(33)
+
+    def hideEvent(self, event):
+        self.animation.stop()
+        super().hideEvent(event)
 
     def set_level(self, level):
         self.level = self.level * 0.35 + level * 0.65
 
     def set_mode(self, mode):
-        self.mode = mode
-        self.update()
+        if self.mode != mode:
+            self.mode = mode
+            self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -51,12 +67,10 @@ class Reactor(QWidget):
         for scale in (1.0, 0.91, 0.71, 0.63):
             painter.setPen(QPen(QColor("#133342"), 1))
             painter.drawEllipse(QPointF(0, 0), radius * scale, radius * scale)
-        for tick in range(72):
-            angle = math.radians(tick * 5)
-            length = 10 if tick % 6 == 0 else 4
-            painter.setPen(QPen(color if tick % 6 == 0 else QColor("#1a4b5c"), 1.5))
-            painter.drawLine(QPointF(math.cos(angle) * (radius - length), math.sin(angle) * (radius - length)),
-                             QPointF(math.cos(angle) * radius, math.sin(angle) * radius))
+        for cosine, sine, length in TICKS:
+            painter.setPen(QPen(color if length == 10 else QColor("#1a4b5c"), 1.5))
+            painter.drawLine(QPointF(cosine * (radius - length), sine * (radius - length)),
+                             QPointF(cosine * radius, sine * radius))
         for scale, width, speed in ((0.83, 5, 1), (0.75, 2, -1), (0.57, 2, 0.5)):
             r = radius * scale + (pulse * 3 if active else 0)
             painter.setPen(QPen(color, width, Qt.SolidLine, Qt.FlatCap))
@@ -78,8 +92,9 @@ class SignalStrip(QWidget):
         self.setFixedHeight(38)
 
     def set_level(self, level):
-        self.level = level
-        self.update()
+        if self.level != level:
+            self.level = level
+            self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -88,7 +103,7 @@ class SignalStrip(QWidget):
         step = self.width() / count
         painter.setPen(Qt.NoPen)
         for index in range(count):
-            height = 2 + 30 * self.level * (0.3 + 0.7 * abs(math.sin(index * 1.7)))
+            height = 2 + 30 * self.level * SIGNAL_SHAPE[index]
             painter.setBrush(QColor("#2bdbff" if self.level > 0.025 else "#174054"))
             painter.drawRoundedRect(QRectF(index * step + 1, (38-height)/2, max(2, step-3), height), 1, 1)
         painter.end()

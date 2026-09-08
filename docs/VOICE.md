@@ -76,6 +76,13 @@ sentence or short segment.
 text input. The keyboard is exposed automatically when the microphone fails.
 **F11** toggles fullscreen.
 
+## Everyday voice commands
+
+Try **Daily briefing**, **Find notes about project**,
+**Set a timer for five minutes called Tea**, and
+**Snooze reminder three for five minutes**. These features work locally and
+accept spoken numbers. [Read the productivity guide](PRODUCTIVITY.md).
+
 ## Install and repair
 
 - **Start JARVIS.cmd** sets up packages and missing models, then opens the app.
@@ -112,7 +119,7 @@ are not covered by the application's original license declaration.
 
 ## Verification
 
-The latest repetition filter, Alt+J, pause, and command-routing changes have not been run
+The latest productivity, performance, repetition, and shortcut changes have not been run
 through tests or live microphone checks, at the user's request. The commands below
 are optional development instructions, not validation performed for this update.
 

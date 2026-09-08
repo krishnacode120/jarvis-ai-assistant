@@ -46,15 +46,36 @@ missions and notes, command protocols, activity history, and configuration.
 
 Tasks, notes, reminders, alarms, focus timers, history export, and optional Ollama
 questions remain available. [Read the voice guide](docs/VOICE.md) for details and
-model sources. The latest pause and command-routing changes were reviewed from
-source only; tests and live microphone checks were not run for this update.
+model sources. The latest productivity and performance changes were reviewed from
+source only; tests, benchmarks, and live microphone checks were not run for this update.
 Earlier validation results are recorded separately in [the review](docs/REVIEW.md).
+
+## New productivity features
+
+Say **Daily briefing** for today's date, your unfinished task count, recent tasks,
+and upcoming reminders. **Find notes about project** and **Find tasks about meeting**
+search local saved items. In **Missions & Notes**, the search box filters your lists
+and the Daily briefing button gives the same overview.
+
+Name a timer with **Set a timer for five minutes called Tea**. Alerts include their
+ID, so **Snooze reminder three for five minutes** can move a pending or delivered
+reminder. The selected-reminder button snoozes a pending reminder for five minutes.
+See [the productivity guide](docs/PRODUCTIVITY.md) for examples and limits.
+
+Background work has been reduced: history and productivity tables refresh when
+needed, reminder polls avoid idle write locks, sensors update at separate intervals,
+and hidden reactor animation stops. These changes have not been benchmarked.
 
 ## Try these commands
 
 | Command | Result |
 | --- | --- |
 | Hey JARVIS, open Chrome | Open Chrome |
+| Daily briefing | Date, task overview, and upcoming reminders |
+| Find notes about project | Search saved notes |
+| Find tasks about meeting | Search unfinished tasks |
+| Set a timer for five minutes called Tea | Named timer |
+| Snooze reminder three for five minutes | Move reminder #3 to five minutes from now |
 | Please launch the Chrome browser | Open Chrome using a natural phrase |
 | What is the time now in Japan | Local time and date in Japan |
 | What's the weather like in Tokyo | Weather for Tokyo |
@@ -178,7 +199,7 @@ the desktop target; automation is Windows-specific.
 | main.py / bootstrap.py | Startup, checks, diagnostics, instance lock |
 | ui_workspace.py | Qt dashboard and worker lifecycle |
 | gui_interface.py | Compatibility exports |
-| command_catalog.py / command_processor.py | Examples, dispatch, confirmation |
+| command_catalog.py / command_processor.py / productivity_commands.py | Examples, dispatch, confirmation, and local productivity |
 | automation_tasks.py | Desktop and web actions |
 | app_state.py | SQLite persistence and preferences |
 | voice_engine.py / handsfree.py / voice_assets.py | Continuous local recognition and neural speech |

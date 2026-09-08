@@ -85,6 +85,11 @@ for line in _ALIASES.strip().splitlines():
     COMMANDS.append(("Desktop", aliases[0].capitalize(), name.replace("_", " ").capitalize()))
 
 COMMANDS[:0] = [
+    ("Productivity", "Daily briefing", "Today's date, unfinished tasks, and upcoming reminders"),
+    ("Productivity", "Find notes about project", "Search your saved notes"),
+    ("Productivity", "Find tasks about meeting", "Search unfinished tasks"),
+    ("Productivity", "Set a timer for five minutes called Tea", "Name a timer"),
+    ("Productivity", "Snooze reminder 1 for five minutes", "Reschedule a pending or delivered reminder"),
     ("Essentials", "Open Chrome", "Open an application or website"),
     ("Essentials", "Open my Documents", "Open a familiar folder"),
     ("Essentials", "Search Python tutorials", "Search Google"),

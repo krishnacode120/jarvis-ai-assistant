@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from contextlib import contextmanager
 import json
 import os
 import sqlite3
@@ -55,22 +56,20 @@ class Store:
                 CREATE TABLE IF NOT EXISTS history (
                     id INTEGER PRIMARY KEY, command TEXT NOT NULL, response TEXT NOT NULL,
                     action TEXT NOT NULL, created REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS reminders_status_due ON reminders(status, due);
+                CREATE INDEX IF NOT EXISTS tasks_done_id ON tasks(done, id DESC);
             """)
 
+    @contextmanager
     def connect(self):
-        # sqlite's context manager commits but does not close; wrap both explicitly.
-        from contextlib import contextmanager
-
-        @contextmanager
-        def connection():
-            db = sqlite3.connect(self.path, timeout=5)
-            db.row_factory = sqlite3.Row
-            try:
-                with db:
-                    yield db
-            finally:
-                db.close()
-        return connection()
+        # Commit or roll back, then always release the connection.
+        db = sqlite3.connect(self.path, timeout=5)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def settings(self) -> Settings:
         defaults = Settings()
@@ -115,14 +114,36 @@ class Store:
             return db.execute(f"INSERT INTO {table} (text, created) VALUES (?, ?)",
                               (text.strip(), time.time())).lastrowid
 
-    def notes(self):
+    def notes(self, limit=None, query=""):
+        query = query.strip()
+        limit = -1 if limit is None else max(1, min(int(limit), 1000))
+        where = " WHERE instr(lower(text), lower(?)) > 0" if query else ""
+        values = (query, limit) if query else (limit,)
         with self.connect() as db:
-            return list(db.execute("SELECT * FROM notes ORDER BY id DESC"))
+            return list(db.execute("SELECT * FROM notes" + where + " ORDER BY id DESC LIMIT ?", values))
 
-    def tasks(self, include_done=True):
+    def tasks(self, include_done=True, limit=None, query=""):
+        clauses, values = [], []
+        if not include_done:
+            clauses.append("done=0")
+        if query.strip():
+            clauses.append("instr(lower(text), lower(?)) > 0")
+            values.append(query.strip())
+        values.append(-1 if limit is None else max(1, min(int(limit), 1000)))
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self.connect() as db:
-            return list(db.execute("SELECT * FROM tasks WHERE (? OR done=0) ORDER BY done, id DESC",
-                                   (include_done,)))
+            return list(db.execute("SELECT * FROM tasks" + where + " ORDER BY done, id DESC LIMIT ?", values))
+
+    def overview(self):
+        """A consistent, bounded snapshot for the spoken daily briefing."""
+        with self.connect() as db:
+            db.execute("BEGIN")
+            return {
+                "task_count": db.execute("SELECT count(*) FROM tasks WHERE done=0").fetchone()[0],
+                "tasks": list(db.execute("SELECT id, text FROM tasks WHERE done=0 ORDER BY id DESC LIMIT 3")),
+                "reminders": list(db.execute(
+                    "SELECT id, label, due FROM reminders WHERE status='pending' ORDER BY due LIMIT 3")),
+            }
 
     def complete_task(self, task_id: int, done=True) -> bool:
         with self.connect() as db:
@@ -145,19 +166,47 @@ class Store:
                               AND (? IS NULL OR id=?) AND (? IS NULL OR kind=?)""",
                               (reminder_id, reminder_id, kind, kind)).rowcount
 
+    def poll_reminders(self, now: float | None = None):
+        """Return due alerts and the next reminder using one connection.
+
+        Idle polls are reads. A writer lock is taken only when an alert is due,
+        followed by a recheck so concurrent callers cannot deliver it twice.
+        """
+        now = time.time() if now is None else now
+        next_query = "SELECT * FROM reminders WHERE status='pending' ORDER BY due LIMIT 1"
+        with self.connect() as db:
+            upcoming = db.execute(next_query).fetchone()
+            if upcoming is None or upcoming["due"] > now:
+                return [], upcoming
+            db.execute("BEGIN IMMEDIATE")
+            rows = list(db.execute(
+                "SELECT * FROM reminders WHERE status='pending' AND due<=? ORDER BY due", (now,)))
+            db.executemany("UPDATE reminders SET status='delivered' WHERE id=?", [(row["id"],) for row in rows])
+            return rows, db.execute(next_query).fetchone()
+
     def take_due_reminders(self, now: float | None = None):
+        return self.poll_reminders(now)[0]
+
+    def snooze_reminder(self, reminder_id: int, seconds: float):
+        if not 1 <= seconds <= 366 * 86400:
+            raise ValueError("Choose a duration between one second and 366 days.")
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = list(db.execute("SELECT * FROM reminders WHERE status='pending' AND due<=? ORDER BY due",
-                                   (time.time() if now is None else now,)))
-            db.executemany("UPDATE reminders SET status='delivered' WHERE id=?", [(r["id"],) for r in rows])
-            return rows
+            row = db.execute(
+                "SELECT * FROM reminders WHERE id=? AND status IN ('pending', 'delivered')",
+                (reminder_id,)).fetchone()
+            if row is None:
+                return None
+            due = time.time() + seconds
+            db.execute("UPDATE reminders SET due=?, status='pending' WHERE id=?", (due, reminder_id))
+            return {"id": row["id"], "label": row["label"], "due": due}
 
     def record(self, command: str, response: str, action: str):
         with self.connect() as db:
             db.execute("INSERT INTO history (command, response, action, created) VALUES (?, ?, ?, ?)",
                        (command, response, action, time.time()))
-            db.execute("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 1000)")
+            db.execute("DELETE FROM history WHERE id < "
+                       "(SELECT id FROM history ORDER BY id DESC LIMIT 1 OFFSET 999)")
 
     def history(self, limit=100):
         with self.connect() as db:

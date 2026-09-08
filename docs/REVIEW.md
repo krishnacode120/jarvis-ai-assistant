@@ -5,6 +5,33 @@ speech, captions, typed commands, a five-page workspace, persistent tasks and
 notes, timers and reminders, desktop automation, command history, and optional
 Ollama questions. Existing user data and the earlier project changes were kept.
 
+## Productivity and performance update
+
+Added a local daily briefing, note and unfinished-task search, named timers, and
+snoozing by reminder ID. Missions & Notes now has a debounced search box, briefing
+button, and five-minute snooze control. Voice searches return bounded previews;
+stored note text and timer names are preserved.
+
+Optimizations made from source review:
+
+- Reminder polls use one indexed connection and take a writer lock only when
+  delivery is due, with an atomic recheck to avoid duplicate delivery.
+- The GUI polls reminders about once a second. CPU/RAM update at most once every
+  two seconds while visible; battery data is cached for ten seconds and disk
+  data for thirty seconds.
+- History is rebuilt only when the Activity page needs it. Productivity lists
+  are refreshed after relevant changes and when opened, with at most 200 items
+  per list; searching can retrieve older matches.
+- Hidden reactor animation stops. Idle/background animation uses a slower timer,
+  unchanged microphone levels avoid redraws, and fixed trigonometry is precomputed.
+- Connection cleanup is centralized, common task/reminder lookups are indexed,
+  and history retention avoids constructing a 1,000-item NOT IN set.
+- Due alerts are displayed together and spoken in a bounded summary.
+
+Existing data is retained. The startup schema change adds indexes, without replacing
+tables. This update received source review only: no tests, benchmarks, rendered UI
+checks, or live speech trials were run. No measured performance gain is claimed.
+
 ## Repeated speech and Alt+J
 
 The repetition report was traced to long repeated-word recognition output being

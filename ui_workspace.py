@@ -171,6 +171,9 @@ class JARVISWindow(QMainWindow):
         self._voice_mode = "muted"
         self._voice_hint = "Microphone is off"
         self._restart_voice = False
+        self._history_dirty = self._productivity_dirty = True
+        self._next_stats_refresh = self._next_reminder_poll = 0.0
+        self._upcoming_reminder = None
         self.setWindowTitle("J.A.R.V.I.S — Voice Command Centre")
         self.setWindowIcon(app_icon())
         self.setMinimumSize(940, 650)
@@ -371,7 +374,20 @@ class JARVISWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(label("Small steps, saved as you go.", "muted"))
+        tools = QHBoxLayout()
+        tools.addWidget(button("Daily briefing", lambda: self._submit("Daily briefing"), True))
+        self.saved_search = QLineEdit()
+        self.saved_search.setPlaceholderText("Search your tasks and notes...")
+        self.saved_search.setClearButtonEnabled(True)
+        self.saved_search.setMaxLength(200)
+        tools.addWidget(self.saved_search, 1)
+        layout.addLayout(tools)
+        layout.addWidget(label("Up to 200 items per list. Search to find older items.", "muted"))
+        self.saved_search_timer = QTimer(self)
+        self.saved_search_timer.setSingleShot(True)
+        self.saved_search_timer.setInterval(250)
+        self.saved_search_timer.timeout.connect(self._refresh_saved_items)
+        self.saved_search.textChanged.connect(lambda _: self.saved_search_timer.start())
         columns = QHBoxLayout()
         tasks, task_layout = card("Tasks")
         self.task_input = QLineEdit()
@@ -404,6 +420,7 @@ class JARVISWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(button("New reminder", lambda: self._fill_command("Remind me in 10 minutes to ")))
         row.addWidget(button("25-minute focus", lambda: self._submit("Start focus session")))
+        row.addWidget(button("Snooze selected / 5 min", self._snooze_selected))
         row.addWidget(button("Cancel selected", self._cancel_reminder))
         reminder_layout.addLayout(row)
         layout.addWidget(reminders)
@@ -584,6 +601,10 @@ class JARVISWindow(QMainWindow):
     def _navigate(self, index):
         self.pages.setCurrentIndex(index)
         self.page_title.setText(self.nav.tabText(index))
+        if index == 1 and self._productivity_dirty:
+            self._refresh_productivity()
+        elif index == 3:
+            self._refresh_history()
 
     def _focus_command(self):
         self.nav.setCurrentIndex(0)
@@ -693,7 +714,12 @@ class JARVISWindow(QMainWindow):
             self.confirm_bar.setVisible(action == "confirmation_required")
             if action == "confirmation_required":
                 self.ve.arm_command(seconds=30)
-            self._refresh_productivity()
+            if action in {
+                "take_note", "add_task", "complete_task", "set_timer", "set_named_timer",
+                "set_reminder", "set_alarm", "focus", "cancel_reminder", "cancel_timer", "snooze_reminder",
+            }:
+                self._refresh_productivity()
+            self._history_dirty = True
             self._refresh_history()
             if action == "exit":
                 self._force_quit = self._closing = True
@@ -723,31 +749,62 @@ class JARVISWindow(QMainWindow):
         self._append("JARVIS", message)
         self.statusBar().showMessage(message, 10000)
 
-    def _refresh_productivity(self):
+    def _refresh_saved_items(self):
+        if self._closing:
+            return
+        if self.nav.currentIndex() != 1:
+            self._productivity_dirty = True
+            return
+        query = self.saved_search.text().strip()
+        try:
+            tasks = self.store.tasks(limit=200, query=query)
+            notes = self.store.notes(limit=200, query=query)
+        except Exception:
+            logger.exception("Could not load saved items")
+            self._productivity_dirty = True
+            self.statusBar().showMessage("Could not load saved items. Try searching again.", 10000)
+            return
         self.task_list.blockSignals(True)
-        self.task_list.clear()
-        for row in self.store.tasks():
-            item = QListWidgetItem(f"#{row['id']}  {row['text']}")
-            item.setData(Qt.UserRole, row["id"])
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.Checked if row["done"] else Qt.Unchecked)
-            item.setToolTip(row["text"])
-            self.task_list.addItem(item)
-        if not self.task_list.count():
-            item = QListWidgetItem("No tasks yet. Add your first one above.")
-            item.setFlags(Qt.NoItemFlags)
-            self.task_list.addItem(item)
-        self.task_list.blockSignals(False)
+        try:
+            self.task_list.clear()
+            for row in tasks:
+                item = QListWidgetItem(f"#{row['id']}  {row['text']}")
+                item.setData(Qt.UserRole, row["id"])
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked if row["done"] else Qt.Unchecked)
+                item.setToolTip(row["text"])
+                self.task_list.addItem(item)
+            if not tasks:
+                item = QListWidgetItem("No matching tasks." if query else "No tasks yet. Add your first one above.")
+                item.setFlags(Qt.NoItemFlags)
+                self.task_list.addItem(item)
+        finally:
+            self.task_list.blockSignals(False)
         self.note_list.clear()
-        for row in self.store.notes():
+        for row in notes:
             stamp = dt.datetime.fromtimestamp(row["created"]).strftime("%d %b")
             item = QListWidgetItem(f"#{row['id']} · {stamp}\n{row['text']}")
             item.setToolTip(row["text"])
             self.note_list.addItem(item)
-        if not self.note_list.count():
-            self.note_list.addItem("A place for your next idea. Save a note above.")
+        if not notes:
+            self.note_list.addItem("No matching notes." if query else "A place for your next idea. Save a note above.")
+
+    def _refresh_productivity(self):
+        self._next_reminder_poll = 0.0
+        if self.nav.currentIndex() != 1:
+            self._productivity_dirty = True
+            return
+        try:
+            reminders = self.store.reminders()
+        except Exception:
+            logger.exception("Could not load reminders")
+            self._productivity_dirty = True
+            self.statusBar().showMessage("Could not load reminders. Open this page again to retry.", 10000)
+            return
+        self._productivity_dirty = False
+        self._refresh_saved_items()
         self.reminder_list.clear()
-        for row in self.store.reminders():
+        for row in reminders:
             stamp = dt.datetime.fromtimestamp(row["due"]).strftime("%d %b, %H:%M:%S")
             item = QListWidgetItem(f"#{row['id']} · {stamp} · {row['label']}")
             item.setData(Qt.UserRole, row["id"])
@@ -789,6 +846,16 @@ class JARVISWindow(QMainWindow):
             self.store.cancel_reminders(item.data(Qt.UserRole))
             self._refresh_productivity()
 
+    def _snooze_selected(self):
+        if self.worker is not None:
+            self._notice("Wait for the current command to finish.")
+            return
+        item = self.reminder_list.currentItem()
+        if item is None or item.data(Qt.UserRole) is None:
+            self._notice("Select a reminder to snooze.")
+            return
+        self._submit(f"Snooze reminder {item.data(Qt.UserRole)} for 5 minutes")
+
     def _import_notes(self):
         path, _ = QFileDialog.getOpenFileName(self, "Import notes", "", "Text files (*.txt)")
         if path:
@@ -801,7 +868,15 @@ class JARVISWindow(QMainWindow):
                 self._notice(f"Could not import notes: {exc}")
 
     def _refresh_history(self):
-        rows = self.store.history(1000)
+        if self.nav.currentIndex() != 3 or not self._history_dirty:
+            return
+        try:
+            rows = self.store.history(1000)
+        except Exception:
+            logger.exception("Could not load history")
+            self.statusBar().showMessage("Could not load history. Open Activity again to retry.", 10000)
+            return
+        self._history_dirty = False
         self.history_table.setRowCount(len(rows))
         for index, row in enumerate(rows):
             stamp = dt.datetime.fromtimestamp(row["created"]).strftime("%d %b %H:%M")
@@ -824,6 +899,7 @@ class JARVISWindow(QMainWindow):
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
             self.store.clear_history()
             self.chat.clear()
+            self._history_dirty = True
             self._refresh_history()
             self._append("JARVIS", "History cleared.")
 
@@ -911,30 +987,40 @@ class JARVISWindow(QMainWindow):
             self.subtitles.set_status("you", "Ready")
         self.clock_label.setText(dt.datetime.now().strftime("%H:%M:%S\n%d %b %Y"))
         try:
-            stats = self.sm.get_stats()
-            values = {"CPU": stats.cpu_percent, "Memory": stats.ram_percent,
-                      "Disk": stats.disk_percent, "Battery": stats.battery_percent}
-            for name, value in values.items():
-                text, bar = self.metrics[name]
-                text.setText("No battery" if value is None else f"{value:.0f}%")
-                bar.setValue(0 if value is None else round(value))
-            for reminder in self.store.take_due_reminders():
-                message = f"Reminder: {reminder['label']}"
-                self._append("JARVIS", message)
-                QApplication.beep()
-                if self.tray.isVisible():
-                    self.tray.showMessage("JARVIS reminder", reminder["label"], QSystemTrayIcon.Information, 10000)
-                else:
-                    self.showNormal()
-                    self.raise_()
-                    QApplication.alert(self, 0)
-                self.ve.speak(message)
-                self._refresh_productivity()
-            reminders = self.store.reminders()
-            if reminders:
-                seconds = max(0, int(reminders[0]["due"] - time.time()))
+            now = time.monotonic()
+            if self.isVisible() and not self.isMinimized() and now >= self._next_stats_refresh:
+                self._next_stats_refresh = now + 2.0
+                stats = self.sm.get_stats()
+                values = {"CPU": stats.cpu_percent, "Memory": stats.ram_percent,
+                          "Disk": stats.disk_percent, "Battery": stats.battery_percent}
+                for name, value in values.items():
+                    text, bar = self.metrics[name]
+                    text.setText("No battery" if value is None else f"{value:.0f}%")
+                    bar.setValue(0 if value is None else round(value))
+            if now >= self._next_reminder_poll:
+                self._next_reminder_poll = now + 1.0
+                delivered, self._upcoming_reminder = self.store.poll_reminders()
+                if delivered:
+                    messages = [f"Reminder #{row['id']}: {row['label']}" for row in delivered]
+                    for message in messages:
+                        self._append("JARVIS", message)
+                    QApplication.beep()
+                    spoken = "\n".join(message[:220] for message in messages[:3])
+                    if len(messages) > 3:
+                        spoken += f"\n{len(messages) - 3} more reminders are listed in the conversation."
+                    if self.tray.isVisible():
+                        self.tray.showMessage("JARVIS reminder", spoken, QSystemTrayIcon.Information, 10000)
+                    else:
+                        self.showNormal()
+                        self.raise_()
+                        QApplication.alert(self, 0)
+                    self.ve.speak(spoken)
+                    self._refresh_productivity()
+            reminder = self._upcoming_reminder
+            if reminder is not None:
+                seconds = max(0, int(reminder["due"] - time.time()))
                 minutes, seconds = divmod(seconds, 60)
-                self.next_reminder.setText(f"UP NEXT · {minutes}m {seconds:02d}s\n{reminders[0]['label']}")
+                self.next_reminder.setText(f"UP NEXT · {minutes}m {seconds:02d}s\n#{reminder['id']} · {reminder['label']}")
             else:
                 self.next_reminder.setText("No reminders queued.\nMake room for a little focus.")
             if self.cp.pending and not self.worker and time.monotonic() > self.cp.pending[1]:
@@ -987,6 +1073,7 @@ class JARVISWindow(QMainWindow):
         self.ve.allow_direct_commands(False)
         self._restart_voice = False
         self.timer.stop()
+        self.saved_search_timer.stop()
         self.ve.stop_speech()
         self.ve.disarm()
         if self.voice_worker is not None:

@@ -14,6 +14,7 @@ from command_catalog import EXACT, COMMANDS
 from safe_math import evaluate
 from command_text import prepare_command
 from spoken_commands import normalize_spoken_command
+from productivity_commands import resolve as resolve_productivity
 
 logger = logging.getLogger(__name__)
 CONFIRM = {"shutdown_computer", "restart_computer", "sleep_computer", "lock_computer",
@@ -97,6 +98,9 @@ class CommandProcessor:
 
         if key in EXACT:
             return self.action(EXACT[key])
+        productivity = resolve_productivity(text, key, self.store, duration)
+        if productivity is not None:
+            return Action(*productivity)
         if key in ("exit", "quit", "goodbye", "bye", "stop jarvis", "turn yourself off"):
             return Action("exit", lambda: "Goodbye. Your notes, tasks, and reminders are saved.")
         if key in ("help", "help me", "what can you do", "list commands"):
@@ -126,18 +130,18 @@ class CommandProcessor:
         if m:
             return Action("take_note", lambda: f"Saved note #{self.store.add_note(m[1])}: {m[1]}")
         if key in ("show notes", "show my notes", "open notes", "my notes", "read notes", "read my notes", "what are my notes"):
-            return Action("show_notes", lambda: "\n".join(f"#{r['id']}  {r['text']}" for r in self.store.notes()[:10]) or "No notes yet. Try 'take a note My idea'.")
+            return Action("show_notes", lambda: "\n".join(f"#{r['id']}  {r['text']}" for r in self.store.notes(limit=10)) or "No notes yet. Try 'take a note My idea'.")
         m = match(r"(?:add task|new task|todo|add todo)\s+(.+)")
         if m:
             return Action("add_task", lambda: f"Added task #{self.store.add_task(m[1])}: {m[1]}")
-        m = match(r"(?:complete|finish|done) task\s+#?(\d+)")
+        m = match(r"(?:complete|finish|done) task\s+(?:number |#)?(\d+)")
         if m:
             return Action("complete_task", lambda: f"Task #{m[1]} completed." if self.store.complete_task(int(m[1])) else f"Task #{m[1]} was not found.")
         if key in ("show tasks", "list tasks", "my tasks", "show todos"):
-            return Action("show_tasks", lambda: "\n".join(f"#{r['id']}  {r['text']}" for r in self.store.tasks(False)) or "All clear. No unfinished tasks.")
+            return Action("show_tasks", self._show_tasks)
         if key in ("cancel timer", "stop timer", "remove timer", "cancel all timers"):
             return Action("cancel_timer", lambda: f"Cancelled {self.store.cancel_reminders(kind='timer')} timer(s).")
-        m = match(r"cancel (?:reminder|alarm|timer)\s+#?(\d+)")
+        m = match(r"cancel (?:reminder|alarm|timer)\s+(?:number |#)?(\d+)")
         if m:
             return Action("cancel_reminder", lambda: "Reminder cancelled." if self.store.cancel_reminders(int(m[1])) else "No pending reminder with that ID.")
         if key in ("show reminders", "list reminders", "show timers", "my reminders"):
@@ -288,6 +292,13 @@ class CommandProcessor:
         except ZoneInfoNotFoundError as exc:
             raise ValueError("That time zone is unavailable. Run Start JARVIS.cmd to install time-zone data.") from exc
         return f"In {place.title()}, it is {now:%I:%M %p} on {now:%A, %d %B} ({now:%Z})."
+
+    def _show_tasks(self):
+        rows = self.store.tasks(False, limit=10)
+        if not rows:
+            return "All clear. No unfinished tasks."
+        return "Latest unfinished tasks, up to ten:\n" + "\n".join(
+            f"#{row['id']}  {row['text']}" for row in rows)
 
     def _schedule(self, label, seconds, kind):
         number = self.store.schedule(label, seconds, kind)

@@ -44,6 +44,11 @@ def _alarm_time(text):
 
 def normalize_spoken_command(text):
     text = text.strip()
+    # Named timer labels and search queries remain the user's original text.
+    named_timer = re.fullmatch(
+        r"((?:set (?:a )?)?(?:timer|countdown)(?: for)?\s+)(.+?)(\s+(?:called|named)\s+)(.+)", text, re.I)
+    if named_timer:
+        return named_timer[1] + _numbers(named_timer[2]) + named_timer[3] + named_timer[4]
     # Reminder labels are user content; normalize only the duration.
     reminder = re.fullmatch(r"(remind me in\s+)(.+?)(\s+to\s+)(.+)", text, re.I)
     if reminder:
@@ -59,6 +64,7 @@ def normalize_spoken_command(text):
         r"((?:set (?:a )?)?(?:timer|countdown)(?: for)?\s+)(.+)",
         r"((?:complete|finish|done) task\s+)(.+)",
         r"(cancel (?:timer|reminder|alarm)\s+)(.+)",
+        r"(snooze\s+)(.+)",
         r"((?:calculate|compute|convert|evaluate|what is|what's|how much is)\s+)(.+)",
         r"(roll\s+)(.+)",
     ):
