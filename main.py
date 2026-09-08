@@ -1,97 +1,112 @@
-"""
-JARVIS - AI Voice Controlled Desktop Assistant
-================================================
-Entry point. Initializes all modules and launches the GUI.
+"""JARVIS entry point with automatic hands-free activation."""
+from __future__ import annotations
 
-Usage:
-    python main.py
-
-Requirements: See requirements.txt
-"""
-
-import sys
-import os
+import argparse
+import importlib.util
 import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+import sys
 
-# ── Ensure project root is on the path ──────────────────────────────────────
-sys.path.insert(0, os.path.dirname(__file__))
-
-# ── Configure logging ────────────────────────────────────────────────────────
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
-logger = logging.getLogger("JARVIS.main")
+REQUIRED = {"PyQt5": "PyQt5", "psutil": "psutil", "requests": "requests",
+            "pyautogui": "PyAutoGUI", "send2trash": "Send2Trash", "PIL": "Pillow"}
 
 
 def check_dependencies():
-    """Verify all required packages are installed before starting."""
-    required = {
-        "speech_recognition": "SpeechRecognition",
-        "pyttsx3":            "pyttsx3",
-        "pyautogui":          "pyautogui",
-        "wikipedia":          "wikipedia",
-        "psutil":             "psutil",
-        "PyQt5":              "PyQt5",
-    }
-    missing = []
-    for module, package in required.items():
-        try:
-            __import__(module)
-        except ImportError:
-            missing.append(package)
+    return [package for module, package in REQUIRED.items() if importlib.util.find_spec(module) is None]
 
+
+def configure_logging(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(directory / "jarvis.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=[handler])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="JARVIS desktop assistant")
+    parser.add_argument("--check", action="store_true", help="Check core packages without opening the GUI or microphone")
+    parser.add_argument("--diagnose", action="store_true", help="Report Python, data directory, and optional voice status")
+    parser.add_argument("--smoke-test", metavar="PNG", help="Render the dashboard to a PNG and exit")
+    parser.add_argument("--no-voice", action="store_true", help="Start with microphone and spoken replies off")
+    args = parser.parse_args(argv)
+    missing = check_dependencies()
+    if args.check or args.diagnose:
+        print("Python:", sys.version.split()[0])
+        print("Core packages:", ", ".join(missing) if missing else "ready")
+        if args.diagnose:
+            from app_state import data_directory
+            from voice_engine import VoiceEngine
+            print("Data:", data_directory())
+            from voice_assets import recognition_ready, command_model_ready, voice_ready
+            from native_runtime import prepare_native_runtime
+            profile = "en-in"
+            if (data_directory() / "jarvis.db").exists():
+                from app_state import Store
+                profile = Store().settings().recognition_profile
+            print("Voice packages:", "installed" if VoiceEngine.available() else "missing; run Enable Voice.cmd")
+            print("Recognition model:", "ready" if recognition_ready(profile=profile) else "missing")
+            print("Command speech model:", "ready" if command_model_ready() else "missing")
+            print("Neural voice model:", "ready" if voice_ready() else "missing")
+            print("Native speech runtime:", prepare_native_runtime() or "ready")
+            print("Microphone and speaker: hardware not tested")
+        return 1 if missing else 0
     if missing:
-        print("\n" + "═" * 52)
-        print("  JARVIS — Missing Dependencies")
-        print("═" * 52)
-        print("  Please install the following packages:\n")
-        for pkg in missing:
-            print(f"    pip install {pkg}")
-        print("\n  Or run:  pip install -r requirements.txt")
-        print("═" * 52 + "\n")
-        sys.exit(1)
+        message = "Missing packages: " + ", ".join(missing) + ". Double-click Start JARVIS.cmd to set up the app."
+        if sys.stdout:
+            print(message)
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, "JARVIS setup", 0x10)
+        return 1
 
-
-def main():
-    print("""
-╔══════════════════════════════════════════════╗
-║   J.A.R.V.I.S — AI Desktop Assistant v1.0   ║
-║   Just A Rather Very Intelligent System      ║
-╚══════════════════════════════════════════════╝
-    """)
-
-    # Dependency check
-    check_dependencies()
-
-    logger.info("Initializing modules...")
-
-    # ── Import after dependency check ────────────────────────────────────────
-    from voice_engine      import VoiceEngine
+    from app_state import Store
     from command_processor import CommandProcessor
-    from system_monitor    import SystemMonitor
-    from gui_interface     import launch_gui
+    from system_monitor import SystemMonitor
+    from voice_engine import VoiceEngine
+    from native_runtime import prepare_native_runtime
+    prepare_native_runtime()
+    from PyQt5.QtCore import QLockFile, QTimer
+    from PyQt5.QtWidgets import QApplication, QMessageBox
+    from ui_workspace import JARVISWindow
 
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setApplicationName("JARVIS")
+    app.setOrganizationName("JARVIS")
     try:
-        voice_engine      = VoiceEngine()
-        logger.info("✓ VoiceEngine ready")
-
-        command_processor = CommandProcessor()
-        logger.info("✓ CommandProcessor ready")
-
-        system_monitor    = SystemMonitor()
-        logger.info("✓ SystemMonitor ready")
-
-    except Exception as e:
-        logger.critical(f"Failed to initialize JARVIS: {e}")
-        print(f"\n[ERROR] Could not start JARVIS: {e}")
-        print("Ensure your microphone is connected and pyaudio is installed.\n")
-        sys.exit(1)
-
-    logger.info("Launching GUI...")
-    launch_gui(voice_engine, command_processor, system_monitor)
+        store = Store()
+        configure_logging(store.directory)
+        # The lock is scoped to the data directory, so test profiles remain isolated.
+        lock = QLockFile(str(store.directory / "instance.lock"))
+        lock.setStaleLockTime(0)
+        if not args.smoke_test and not lock.tryLock(100):
+            QMessageBox.information(None, "JARVIS is already running",
+                                    "JARVIS is already open. Check its window or the JARVIS icon in the system tray.")
+            return 0
+        voice = VoiceEngine(store.settings())
+        window = JARVISWindow(voice, CommandProcessor(store), SystemMonitor(),
+                              enable_voice=not (args.no_voice or args.smoke_test))
+        window.show()
+        if args.smoke_test:
+            def capture():
+                target = Path(args.smoke_test).resolve()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if not window.grab().save(str(target)):
+                    app.exit(1)
+                    return
+                window._force_quit = True
+                window.close()
+            QTimer.singleShot(250, capture)
+        result = app.exec_()
+        voice.close()
+        lock.unlock()
+        return result
+    except Exception as exc:
+        logging.exception("JARVIS could not start")
+        QMessageBox.critical(None, "JARVIS could not start",
+                             f"{exc}\n\nClose JARVIS, then run Repair JARVIS.cmd to repair dependencies. Check the data folder for jarvis.log.")
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

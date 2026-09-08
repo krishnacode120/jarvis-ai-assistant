@@ -1,0 +1,9 @@
+# Local voice activation, recognition and neural spoken replies.
+vosk==0.3.45
+sounddevice>=0.5,<1
+piper-tts==1.8.0
+# Windows speech fallback if the downloaded voice is unavailable.
+pyttsx3>=2.90,<3
+
+# Accurate final command transcription; Vosk supplies live captions and wake detection.
+faster-whisper==1.2.1

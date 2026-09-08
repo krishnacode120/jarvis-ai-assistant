@@ -1,109 +1,515 @@
-"""
-JARVIS - Voice Engine Module
-Handles speech recognition (mic -> text) and text-to-speech (text -> audio).
-"""
+"""Hands-free local recognition and downloaded neural speech output."""
+from __future__ import annotations
 
-import speech_recognition as sr
-import pyttsx3
-import threading
+import importlib.util
+import json
 import logging
+import queue
+import re
+import threading
+import time
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+from command_text import WAKE
+
+
+class VoiceUnavailable(RuntimeError):
+    pass
 
 
 class VoiceEngine:
-    """Manages both speech recognition and text-to-speech for JARVIS."""
+    def __init__(self, settings=None):
+        from app_state import Settings
+        self.settings = settings or Settings()
+        self.last_error = ""
+        self.voice_name = "Voice not loaded"
+        self._speech_queue = queue.Queue(maxsize=8)
+        self._closed = threading.Event()
+        self._busy = threading.Event()
+        self._arm = threading.Event()
+        self._disarm = threading.Event()
+        self._arm_seconds = 15.0
+        self._speech_stop = threading.Event()
+        self._speech_thread = None
+        self._thread_lock = threading.RLock()
+        self._speaking = False
+        self._quiet_until = 0.0
+        self._recognition_model = None
+        self._recognition_profile = None
+        self._command_transcriber = None
+        self._transcribing = threading.Event()
+        self._direct_allowed = threading.Event()
+        self._sleeping = threading.Event()
+        self._listen_generation = 0
+        self.caption_callback = None
+        self.recognition_name = "Recognition not loaded"
 
-    def __init__(self):
-        # --- Text-to-Speech Setup ---
-        self.tts_engine = pyttsx3.init()
-        self._configure_tts()
+    @property
+    def is_speaking(self):
+        with self._thread_lock:
+            return self._speaking or not self._speech_queue.empty()
 
-        # --- Speech Recognition Setup ---
-        self.recognizer = sr.Recognizer()
-        self.recognizer.energy_threshold = 4000   # Adjust for ambient noise
-        self.recognizer.pause_threshold = 0.8     # Seconds of silence before phrase end
-        self.microphone = sr.Microphone()
+    @property
+    def listen_generation(self):
+        with self._thread_lock:
+            return self._listen_generation
 
-        # Calibrate ambient noise on startup
-        self._calibrate_microphone()
+    @property
+    def pause_remaining(self):
+        return max(0.0, self._quiet_until - time.monotonic())
 
-        # Thread lock for TTS (prevent simultaneous speech)
-        self._tts_lock = threading.Lock()
+    def allow_direct_commands(self, allowed):
+        (self._direct_allowed.set if allowed else self._direct_allowed.clear)()
 
-        logger.info("VoiceEngine initialized successfully.")
+    def pause_listening(self):
+        with self._thread_lock:
+            self._quiet_until = max(self._quiet_until, time.monotonic() + self.settings.command_gap_seconds)
 
-    def _configure_tts(self):
-        """Configure voice speed, volume, and select a suitable voice."""
-        voices = self.tts_engine.getProperty("voices")
-        self.tts_engine.setProperty("rate", 175)       # Words per minute
-        self.tts_engine.setProperty("volume", 1.0)     # 0.0 to 1.0
+    @staticmethod
+    def available():
+        return all(importlib.util.find_spec(name) is not None for name in ("vosk", "sounddevice", "faster_whisper"))
 
-        # Prefer a male English voice (JARVIS-style)
-        for voice in voices:
-            if "english" in voice.name.lower() or "david" in voice.name.lower():
-                self.tts_engine.setProperty("voice", voice.id)
-                break
+    def set_busy(self, busy):
+        if busy:
+            self._busy.set()
+        else:
+            self.pause_listening()
+            self._busy.clear()
 
-    def _calibrate_microphone(self):
-        """Calibrate microphone to filter ambient background noise."""
-        try:
-            with self.microphone as source:
-                logger.info("Calibrating microphone for ambient noise...")
-                self.recognizer.adjust_for_ambient_noise(source, duration=1)
-                logger.info("Microphone calibrated.")
-        except Exception as e:
-            logger.warning(f"Microphone calibration failed: {e}")
+    def arm_command(self, seconds=15):
+        """Accept the next phrase after any reply has finished."""
+        with self._thread_lock:
+            self._listen_generation += 1
+            self._sleeping.clear()
+            self._arm_seconds = max(1.0, min(float(seconds), 30.0))
+            self._disarm.clear()
+            self._arm.set()
 
-    def speak(self, text: str):
-        """
-        Convert text to speech and play it aloud.
-        Thread-safe: only one speech output at a time.
-        """
-        if not text:
+    def disarm(self):
+        with self._thread_lock:
+            self._listen_generation += 1
+            self._arm.clear()
+            self._disarm.set()
+
+    def listen_forever(self, stopped, on_command, on_state, on_partial, on_level,
+                       on_transcript=None, on_quality=None):
+        on_transcript = on_transcript or (lambda text, final: None)
+        on_quality = on_quality or (lambda text: None)
+        if stopped.is_set() or self._closed.is_set():
             return
-        logger.info(f"JARVIS speaking: {text}")
-        with self._tts_lock:
-            try:
-                self.tts_engine.say(text)
-                self.tts_engine.runAndWait()
-            except RuntimeError as e:
-                logger.error(f"TTS error: {e}")
-
-    def listen(self, timeout: int = 5, phrase_limit: int = 8) -> str | None:
-        """
-        Listen via microphone and return recognized text.
-
-        Args:
-            timeout: Seconds to wait for speech to begin.
-            phrase_limit: Max seconds to record a phrase.
-
-        Returns:
-            Recognized command string (lowercase), or None on failure.
-        """
+        if not self.available():
+            raise VoiceUnavailable("Speech packages are missing. Close JARVIS and run Enable Voice.cmd.")
+        from voice_assets import recognition_path, recognition_ready, RECOGNITION_PROFILES
+        from speech_input import audio_quality
+        from array import array
+        profile = self.settings.recognition_profile
+        if not recognition_ready(profile=profile):
+            raise VoiceUnavailable("Speech model is missing. Close JARVIS and run Start JARVIS.cmd.")
         try:
-            with self.microphone as source:
-                logger.info("Listening...")
-                audio = self.recognizer.listen(
-                    source, timeout=timeout, phrase_time_limit=phrase_limit
-                )
+            import sounddevice as sd
+            from vosk import Model, KaldiRecognizer, SetLogLevel
+            SetLogLevel(-1)
+            on_state("loading", "Loading local speech models")
+            if self._recognition_model is None or self._recognition_profile != profile:
+                self._recognition_model = None
+                self._recognition_model = Model(str(recognition_path(profile)))
+                self._recognition_profile = profile
+            if self._command_transcriber is None:
+                from command_transcriber import CommandTranscriber
+                self._command_transcriber = CommandTranscriber()
+            self.recognition_name = "Whisper / " + RECOGNITION_PROFILES[profile][0]
+        except Exception as exc:
+            logger.exception("Speech model initialization failed")
+            raise VoiceUnavailable("Speech models could not load. Close JARVIS and run Enable Voice.cmd. See jarvis.log.") from exc
+        if stopped.is_set() or self._closed.is_set():
+            return
+        audio = queue.Queue(maxsize=30)
+        overflow = threading.Event()
 
-            logger.info("Processing speech...")
-            command = self.recognizer.recognize_google(audio)
-            command = command.lower().strip()
-            logger.info(f"Recognized: '{command}'")
-            return command
+        def blocked():
+            return (self._busy.is_set() or self._transcribing.is_set()
+                    or self._speaking or not self._speech_queue.empty()
+                    or time.monotonic() < self._quiet_until)
 
-        except sr.WaitTimeoutError:
-            logger.warning("Listening timed out — no speech detected.")
-            return None
-        except sr.UnknownValueError:
-            logger.warning("Could not understand audio.")
-            return None
-        except sr.RequestError as e:
-            logger.error(f"Google Speech API error: {e}")
-            return None
-        except Exception as e:
-            logger.error(f"Unexpected listen error: {e}")
-            return None
+        def callback(data, frame_count, timing, status):
+            # Discard audio immediately while executing, replying, or pausing.
+            # No delayed speech from these intervals can become the next command.
+            if stopped.is_set() or self._closed.is_set() or blocked():
+                return
+            if status:
+                overflow.set()
+            try:
+                audio.put_nowait(bytes(data))
+            except queue.Full:
+                overflow.set()
+
+        try:
+            device = self.settings.microphone_index
+            info = sd.query_devices(device, "input")
+            rate = int(info["default_samplerate"])
+            frames = max(800, int(rate * 0.05))
+            recognizer = KaldiRecognizer(self._recognition_model, rate)
+            recording = bytearray()
+            has_signal = False
+            deadline = resume_window = 0.0
+            suspended = False
+            last_partial = last_quality = ""
+            last_level = 0.0
+
+            def clear_audio():
+                while True:
+                    try:
+                        audio.get_nowait()
+                    except queue.Empty:
+                        return
+
+            def reset_phrase():
+                nonlocal has_signal, last_partial
+                recognizer.Reset()
+                recording.clear()
+                has_signal = False
+                last_partial = ""
+
+            def direct_mode():
+                return (self.settings.direct_listening and self._direct_allowed.is_set()
+                        and not self._sleeping.is_set())
+
+            def ready_state():
+                if deadline or direct_mode():
+                    on_state("listening", "Ready - speak one command")
+                else:
+                    on_state("standby", 'Ready - say "Hey Jarvis" and your command')
+
+            with sd.RawInputStream(samplerate=rate, blocksize=frames, device=device,
+                                   dtype="int16", channels=1, callback=callback):
+                ready_state()
+                while not stopped.is_set() and not self._closed.is_set():
+                    now = time.monotonic()
+                    if blocked():
+                        if not suspended:
+                            resume_window = max(0.0, deadline - now)
+                            deadline = 0.0
+                            reset_phrase()
+                            clear_audio()
+                            on_partial("")
+                            on_level(0.0)
+                            suspended = True
+                        stopped.wait(0.05)
+                        continue
+                    if suspended:
+                        reset_phrase()
+                        clear_audio()
+                        overflow.clear()
+                        suspended = False
+                        deadline = now + resume_window if resume_window else 0.0
+                        resume_window = 0.0
+                        ready_state()
+                    with self._thread_lock:
+                        if self._disarm.is_set():
+                            self._disarm.clear()
+                            deadline = 0.0
+                            reset_phrase()
+                            clear_audio()
+                            ready_state()
+                        if self._arm.is_set():
+                            self._arm.clear()
+                            deadline = now + self._arm_seconds
+                            reset_phrase()
+                            clear_audio()
+                            ready_state()
+                    if deadline and now > deadline:
+                        deadline = 0.0
+                        reset_phrase()
+                        ready_state()
+                    try:
+                        data = audio.get(timeout=0.1)
+                    except queue.Empty:
+                        continue
+                    if blocked():
+                        continue
+                    if overflow.is_set():
+                        overflow.clear()
+                        clear_audio()
+                        reset_phrase()
+                        on_quality("Audio dropped - please repeat after Ready")
+                        self.pause_listening()
+                        continue
+                    samples = array("h", data)
+                    gain = self.settings.microphone_gain / 100
+                    if gain != 1:
+                        samples = array("h", (max(-32768, min(32767, round(n * gain))) for n in samples))
+                        data = samples.tobytes()
+                    level, quality = audio_quality(samples)
+                    has_signal = has_signal or level > 0.04
+                    if now - last_level >= 0.1:
+                        on_level(level)
+                        if quality != last_quality:
+                            on_quality(quality)
+                            last_quality = quality
+                        last_level = now
+                    recording.extend(data)
+                    if len(recording) > rate * 2 * 30:
+                        reset_phrase()
+                        on_quality("Use one command under 30 seconds, then pause")
+                        self.pause_listening()
+                        continue
+                    if not recognizer.AcceptWaveform(data):
+                        partial = json.loads(recognizer.PartialResult()).get("partial", "")
+                        if partial and partial != last_partial:
+                            last_partial = partial
+                            on_transcript(partial, False)
+                            on_partial(partial)
+                            if deadline:
+                                deadline = now + 15
+                        continue
+                    preview = json.loads(recognizer.Result()).get("text", "").strip()
+                    pcm = bytes(recording)
+                    contains_speech = bool(preview) or has_signal
+                    reset_phrase()
+                    if not contains_speech or len(pcm) < rate // 2:
+                        continue
+                    generation = self._listen_generation
+                    armed = bool(deadline)
+                    direct = direct_mode()
+                    on_state("transcribing", "Understanding one command - please wait")
+                    self._transcribing.set()
+                    try:
+                        text = self._command_transcriber.transcribe(pcm, rate)
+                    except Exception:
+                        logger.exception("Command transcription failed")
+                        on_quality("Could not transcribe - speak again after Ready")
+                        self.pause_listening()
+                        continue
+                    finally:
+                        self._transcribing.clear()
+                        clear_audio()
+                        overflow.clear()
+                    if (stopped.is_set() or self._closed.is_set() or self._busy.is_set()
+                            or generation != self._listen_generation):
+                        continue
+                    if not text:
+                        on_quality("No clear command - speak again after Ready")
+                        self.pause_listening()
+                        continue
+                    on_transcript(text, True)
+                    wake = WAKE.match(text)
+                    if wake:
+                        self._sleeping.clear()
+                        text = text[wake.end():].strip()
+                    elif not armed and not (direct and direct_mode()):
+                        on_state("standby", 'Heard only - say "Hey Jarvis" first, or activate the JARVIS window')
+                        self.pause_listening()
+                        continue
+                    if text.casefold().strip(" .?!") in ("go to sleep", "stand by", "standby", "stop listening"):
+                        deadline = 0.0
+                        self.disarm()
+                        self._sleeping.set()
+                        self.speak("Standing by. Say Hey Jarvis when you need me.")
+                        self.pause_listening()
+                        continue
+                    if not text:
+                        self.speak("Yes. Wait for Ready, then tell me your command.")
+                        self.arm_command()
+                        self.pause_listening()
+                        deadline = 0.0
+                        continue
+                    from command_text import prepare_command
+                    from spoken_commands import normalize_spoken_command
+                    command = normalize_spoken_command(prepare_command(text))
+                    on_partial(command)
+                    with self._thread_lock:
+                        if generation != self._listen_generation or stopped.is_set() or self._closed.is_set():
+                            continue
+                        self._busy.set()
+                        deadline = 0.0
+                        on_state("processing", "Command accepted - working")
+                        on_command(command)
+        except (OSError, ValueError, sd.PortAudioError) as exc:
+            logger.exception("Microphone capture failed")
+            raise VoiceUnavailable("Microphone unavailable. Choose an input in Configuration and allow access in Windows.") from exc
+        finally:
+            self._transcribing.clear()
+            on_level(0.0)
+
+    def _caption(self, state, text=""):
+        callback = self.caption_callback
+        if callback is not None:
+            try:
+                callback(state, text)
+            except Exception:
+                logger.debug("Caption receiver unavailable", exc_info=True)
+
+    def speak(self, text):
+        if not self.settings.speak_responses or not text or self._closed.is_set():
+            return
+        clean = re.sub(r"https?://\S+", "the linked address", str(text))
+        clean = clean.replace("JARVIS", "Jarvis").replace("#", "number ")
+        with self._thread_lock:
+            if self._closed.is_set():
+                return
+            try:
+                self._speech_queue.put_nowait(clean[:1600])
+            except queue.Full:
+                return
+            if self._speech_thread is None or not self._speech_thread.is_alive():
+                self._speech_thread = threading.Thread(target=self._speech_loop, name="jarvis-neural-voice", daemon=True)
+                self._speech_thread.start()
+
+    def _clear_speech_queue(self):
+        while True:
+            try:
+                self._speech_queue.get_nowait()
+            except queue.Empty:
+                return
+
+    def stop_speech(self):
+        with self._thread_lock:
+            self._speech_stop.set()
+            self._quiet_until = time.monotonic() + self.settings.command_gap_seconds
+            self._clear_speech_queue()
+            self._caption("stopped")
+            try:
+                import sounddevice as sd
+                sd.stop()
+            except Exception:
+                logger.debug("No active neural playback to stop", exc_info=True)
+
+    def _speech_loop(self):
+        engine = system_voice = com = None
+        try:
+            self.voice_name = "Loading voice"
+            from voice_assets import voice_path
+            try:
+                from native_runtime import prepare_native_runtime
+                runtime_error = prepare_native_runtime()
+                if runtime_error:
+                    raise VoiceUnavailable(runtime_error)
+                from piper import PiperVoice
+                engine = PiperVoice.load(str(voice_path()), use_cuda=False)
+                self.voice_name = "Alan / British English"
+                self.last_error = ""
+            except Exception:
+                logger.exception("Downloaded voice could not load; using Windows speech")
+                self.last_error = "Alan voice unavailable. Using Windows speech. Close JARVIS and run Repair JARVIS.cmd."
+                try:
+                    import pythoncom
+                    pythoncom.CoInitialize()
+                    com = pythoncom
+                except ImportError:
+                    pass
+                import pyttsx3
+                system_voice = pyttsx3.init()
+                self.voice_name = "Windows system voice"
+                for voice in system_voice.getProperty("voices"):
+                    if "david" in voice.name.lower() or "george" in voice.name.lower():
+                        system_voice.setProperty("voice", voice.id)
+                        break
+            while not self._closed.is_set():
+                with self._thread_lock:
+                    try:
+                        text = self._speech_queue.get_nowait()
+                    except queue.Empty:
+                        text = None
+                    if text is not None and self.settings.speak_responses and not self._closed.is_set():
+                        self._speech_stop.clear()
+                        self._speaking = True
+                    else:
+                        text = None
+                if text is None:
+                    self._closed.wait(0.05)
+                    continue
+                caption_state = "finished"
+                try:
+                    if engine is not None:
+                        self._speak_neural(engine, text)
+                    else:
+                        for sentence in self._sentences(text):
+                            if self._closed.is_set() or self._speech_stop.is_set():
+                                break
+                            self._caption("speaking", sentence)
+                            self._speak_system(system_voice, sentence)
+                except Exception:
+                    logger.exception("Speech playback failed")
+                    caption_state = "error"
+                    self.last_error = "Speaker playback failed. Check your Windows output device."
+                    self._caption("error", self.last_error)
+                finally:
+                    self._caption("stopped" if self._speech_stop.is_set() else caption_state)
+                    with self._thread_lock:
+                        self._quiet_until = time.monotonic() + self.settings.command_gap_seconds
+                        self._speaking = False
+        except Exception:
+            logger.exception("Speech output could not initialize")
+            self.voice_name = "Speech unavailable"
+            self.last_error = "Speech output is unavailable. Close JARVIS and run Repair JARVIS.cmd."
+        finally:
+            if system_voice is not None:
+                try:
+                    system_voice.stop()
+                except Exception:
+                    logger.debug("System voice cleanup failed", exc_info=True)
+            if com is not None:
+                com.CoUninitialize()
+            with self._thread_lock:
+                self._speaking = False
+                self._clear_speech_queue()
+                self._speech_thread = None
+
+    def _speak_system(self, engine, text):
+        if self._closed.is_set() or self._speech_stop.is_set():
+            return
+        engine.setProperty("rate", self.settings.speech_rate)
+        engine.say(text)
+        # Keep COM callbacks and cancellation on the speech thread.
+        engine.startLoop(False)
+        try:
+            while not self._closed.is_set() and not self._speech_stop.is_set():
+                engine.iterate()
+                if not engine.isBusy():
+                    break
+                self._speech_stop.wait(0.02)
+        finally:
+            if self._closed.is_set() or self._speech_stop.is_set():
+                engine.stop()
+            engine.endLoop()
+
+    @staticmethod
+    def _sentences(text):
+        # Caption-sized chunks also make long replies easier to interrupt.
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+            words = sentence.split()
+            while words:
+                chunk, words = words[:24], words[24:]
+                yield " ".join(chunk)
+
+    def _speak_neural(self, engine, text):
+        import io
+        import wave
+        import numpy as np
+        import sounddevice as sd
+        from piper import SynthesisConfig
+        config = SynthesisConfig(length_scale=175 / max(100, self.settings.speech_rate))
+        for sentence in self._sentences(text):
+            if self._closed.is_set() or self._speech_stop.is_set():
+                return
+            if not sentence.strip():
+                continue
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as wav:
+                engine.synthesize_wav(sentence, wav, syn_config=config)
+            buffer.seek(0)
+            with wave.open(buffer, "rb") as wav:
+                samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
+                samples = samples.reshape(-1, wav.getnchannels())
+                rate = wav.getframerate()
+            with self._thread_lock:
+                if self._closed.is_set() or self._speech_stop.is_set():
+                    return
+                self._caption("speaking", sentence)
+                sd.play(samples, samplerate=rate)
+            sd.wait()
+
+    def close(self):
+        self._closed.set()
+        self.disarm()
+        self.stop_speech()

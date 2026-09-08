@@ -29,7 +29,7 @@ class SystemMonitor:
     def get_stats(self) -> SystemStats:
         """Return a snapshot of current system metrics."""
         try:
-            cpu = psutil.cpu_percent(interval=0.5)
+            cpu = psutil.cpu_percent(interval=None)
         except Exception:
             cpu = 0.0
 

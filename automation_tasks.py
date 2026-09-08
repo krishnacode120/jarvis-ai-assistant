@@ -12,7 +12,7 @@ Categories:
   - Calculations & unit conversions
   - Weather (OpenWeatherMap API)
   - Fun / jokes
-  - WhatsApp & Gmail via pywhatkit
+  - WhatsApp & Gmail drafts
 """
 
 import os
@@ -24,7 +24,17 @@ import subprocess
 import datetime
 import threading
 import webbrowser
-import pyautogui
+from pathlib import Path
+from urllib.parse import urlencode, quote, urlparse
+from app_state import data_directory
+from safe_math import evaluate
+
+class _DesktopProxy:
+    def __getattr__(self, name):
+        import pyautogui
+        return getattr(pyautogui, name)
+
+pyautogui = _DesktopProxy()
 import psutil
 import logging
 
@@ -32,20 +42,14 @@ logger = logging.getLogger(__name__)
 
 # ── Optional imports (graceful fallback if not installed) ────────────────────
 try:
-    import pywhatkit as pwk
-    PYWHATKIT_OK = True
-except ImportError:
-    PYWHATKIT_OK = False
-
-try:
     import requests
     REQUESTS_OK = True
 except ImportError:
     REQUESTS_OK = False
 
 # ─── Constants ───────────────────────────────────────────────────────────────
-SCREENSHOTS_DIR = os.path.join(os.path.dirname(__file__), "screenshots")
-WEATHER_API_KEY  = "YOUR_OPENWEATHERMAP_API_KEY"   # Replace with your key
+SCREENSHOTS_DIR = str(data_directory() / "screenshots")
+WEATHER_API_KEY = os.environ.get("OPENWEATHERMAP_API_KEY", "")
 WEATHER_CITY     = "London"                         # Default city
 
 CHROME_PATH = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
@@ -75,7 +79,7 @@ def open_application(app_name: str) -> str:
         "linkedin":             lambda: webbrowser.open("https://www.linkedin.com"),
         "twitter":              lambda: webbrowser.open("https://www.twitter.com"),
         "whatsapp":             lambda: webbrowser.open("https://web.whatsapp.com"),
-        "chatgpt":              lambda: webbrowser.open("https://chat.openai.com"),
+        "chatgpt":              lambda: webbrowser.open("https://chatgpt.com"),
         "netflix":              lambda: webbrowser.open("https://www.netflix.com"),
         "spotify":              lambda: webbrowser.open("https://open.spotify.com"),
         "vs code":              _launch_vscode,
@@ -107,7 +111,7 @@ def open_application(app_name: str) -> str:
     }
 
     for key, action in app_map.items():
-        if key in app_name:
+        if key == app_name:
             try:
                 action()
                 return f"Opening {key.title()}"
@@ -140,9 +144,9 @@ def close_application(app_name: str) -> str:
     }
     lower = app_name.lower()
     for key, proc in name_map.items():
-        if key in lower:
+        if key == lower.strip():
             try:
-                os.system(f"taskkill /f /im {proc}")
+                subprocess.run(["taskkill", "/f", "/im", proc], check=True, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 return f"Closed {key.title()}."
             except Exception as e:
                 return f"Couldn't close {key}: {e}"
@@ -213,13 +217,8 @@ def mute_volume() -> str:
     return "Volume muted."
 
 def play_on_youtube(query: str) -> str:
-    if PYWHATKIT_OK:
-        try:
-            pwk.playonyt(query)
-            return f"Playing '{query}' on YouTube."
-        except Exception:
-            pass
-    return search_youtube(query)
+    search_youtube(query)
+    return f"Opening YouTube results for {query}. Choose a video to play."
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -240,253 +239,138 @@ NAMED_FOLDERS = {
 }
 
 # The notes file JARVIS writes speech-to-text into
-NOTES_FILE = os.path.join(os.path.expanduser("~/Desktop"), "jarvis_notes.txt")
+NOTES_FILE = str(data_directory() / "jarvis_notes.txt")
 
 
 def _resolve_folder(name: str) -> str | None:
-    """Resolve a friendly folder name to an absolute path, or return None."""
-    key = name.lower().strip()
-    # Direct match first
+    key = name.lower().strip().removeprefix("my ")
     if key in NAMED_FOLDERS:
+        # Follow redirected Windows known folders (including OneDrive).
+        registry_names = {"desktop": "Desktop", "documents": "Personal", "pictures": "My Pictures",
+                          "music": "My Music", "videos": "My Video",
+                          "downloads": "{374DE290-123F-4565-9164-39C4925E467B}"}
+        if os.name == "nt" and key in registry_names:
+            try:
+                import winreg
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                        r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as handle:
+                    return os.path.expandvars(winreg.QueryValueEx(handle, registry_names[key])[0])
+            except OSError:
+                pass
         return NAMED_FOLDERS[key]
-    # Partial match (e.g. "my documents" → "documents")
-    for k, v in NAMED_FOLDERS.items():
-        if k in key:
-            return v
-    # Fall back: treat as literal path
-    if os.path.exists(name):
-        return name
-    return None
+    candidate = Path(name).expanduser()
+    return str(candidate.resolve()) if candidate.is_dir() else None
 
 
 # ── Open folders ──────────────────────────────────────────────────────────────
 
 def open_downloads() -> str:
-    path = NAMED_FOLDERS["downloads"]
-    os.startfile(path)
-    return "Opening Downloads folder."
+    return open_folder("downloads")
 
 def open_documents() -> str:
-    path = NAMED_FOLDERS["documents"]
-    os.startfile(path)
-    return "Opening Documents folder."
+    return open_folder("documents")
 
 def open_pictures() -> str:
-    path = NAMED_FOLDERS["pictures"]
-    os.startfile(path)
-    return "Opening Pictures folder."
+    return open_folder("pictures")
 
 def open_desktop_folder() -> str:
-    path = NAMED_FOLDERS["desktop"]
-    os.startfile(path)
-    return "Opening Desktop folder."
+    return open_folder("desktop")
 
 def open_screenshots_folder() -> str:
-    os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
-    os.startfile(SCREENSHOTS_DIR)
-    return "Opening Screenshots folder."
+    return open_folder("screenshots")
 
 def open_folder(path: str) -> str:
-    """Generic open — resolves friendly names and literal paths."""
     target = _resolve_folder(path)
     if target:
-        os.makedirs(target, exist_ok=True)
+        if path.lower().strip() == "screenshots":
+            Path(target).mkdir(parents=True, exist_ok=True)
+        if not Path(target).is_dir():
+            return f"The folder {path} does not exist yet."
         os.startfile(target)
-        return f"Opening {path.title()} folder."
+        return f"Opening {path}."
     return f"I couldn't find a folder called '{path}'."
 
 
 # ── Create ────────────────────────────────────────────────────────────────────
 
 def create_folder(name: str, location: str = "desktop") -> str:
-    """
-    Create a new folder.
-    Example: create_folder("Projects") → Desktop/Projects
-             create_folder("Work", "documents") → Documents/Work
-    """
-    base = _resolve_folder(location) or NAMED_FOLDERS["desktop"]
-    folder_path = os.path.join(base, name.strip())
-    try:
-        os.makedirs(folder_path, exist_ok=True)
-        os.startfile(folder_path)
-        return f"Created folder '{name}' in {location.title()} and opened it."
-    except Exception as e:
-        return f"Couldn't create folder '{name}': {e}"
+    target = _file_path(location, name)
+    target.mkdir(exist_ok=False)
+    return f"Created folder '{name}' in {location}."
 
 def create_notes_file(name: str = "jarvis_notes") -> str:
-    """
-    Create a new named notes .txt file on the Desktop and open it.
-    JARVIS will use this file for speech-to-text writing.
-    """
-    if not name.endswith(".txt"):
+    if not name.lower().endswith(".txt"):
         name += ".txt"
-    filepath = os.path.join(NAMED_FOLDERS["desktop"], name.strip())
+    target = _file_path("desktop", name)
     try:
-        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-        with open(filepath, "w", encoding="utf-8") as f:
-            f.write(f"JARVIS Notes — created {ts}\n{'─'*40}\n\n")
-        os.startfile(filepath)
-        return f"Created notes file '{name}' on your Desktop and opened it."
-    except Exception as e:
-        return f"Couldn't create notes file: {e}"
+        with target.open("x", encoding="utf-8") as file:
+            file.write("JARVIS Notes\n\n")
+    except FileExistsError:
+        return f"'{name}' already exists. Its contents were kept."
+    return f"Created '{target}'."
 
 
 # ── Speech-to-text writing ────────────────────────────────────────────────────
 
 def write_to_notes(text: str, filename: str = "jarvis_notes.txt") -> str:
-    """
-    Append spoken text (speech-to-text) into the notes file with a timestamp.
-    Creates the file if it doesn't exist.
-    """
-    filepath = os.path.join(NAMED_FOLDERS["desktop"], filename)
-    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        with open(filepath, "a", encoding="utf-8") as f:
-            f.write(f"[{ts}] {text}\n")
-        return f"Written to notes: '{text}'"
-    except Exception as e:
-        return f"Couldn't write to notes: {e}"
+    from app_state import Store
+    number = Store().add_note(text)
+    return f"Saved note #{number}: {text}"
 
 def write_to_folder_file(folder: str, filename: str, text: str) -> str:
-    """
-    Append spoken text into a file inside a named folder.
-    Example: write_to_folder_file("documents", "ideas.txt", "Build a rocket")
-    """
-    base = _resolve_folder(folder) or NAMED_FOLDERS["desktop"]
-    if not filename.endswith(".txt"):
+    if not filename.lower().endswith(".txt"):
         filename += ".txt"
-    filepath = os.path.join(base, filename)
-    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        with open(filepath, "a", encoding="utf-8") as f:
-            f.write(f"[{ts}] {text}\n")
-        return f"Written to {filename} in {folder.title()}: '{text}'"
-    except Exception as e:
-        return f"Couldn't write to file: {e}"
+    target = _file_path(folder, filename)
+    with target.open("a", encoding="utf-8") as file:
+        file.write(f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {text}\n")
+    return f"Written to {filename} in {folder}: {text}"
 
 def read_notes_file(filename: str = "jarvis_notes.txt") -> str:
-    """
-    Read and return the last 5 lines of the notes file (for JARVIS to speak aloud).
-    """
-    filepath = os.path.join(NAMED_FOLDERS["desktop"], filename)
-    if not os.path.exists(filepath):
-        return f"No notes file found. Say 'create notes file' to make one."
-    try:
-        with open(filepath, "r", encoding="utf-8") as f:
-            lines = [l.strip() for l in f.readlines() if l.strip()]
-        if not lines:
-            return "The notes file is empty."
-        recent = lines[-5:]   # last 5 entries
-        summary = ". ".join(recent)
-        return f"Here are your recent notes: {summary}"
-    except Exception as e:
-        return f"Couldn't read notes: {e}"
+    from app_state import Store
+    return "\n".join(row["text"] for row in Store().notes()[:10]) or "No notes saved yet."
 
 
 # ── Delete ────────────────────────────────────────────────────────────────────
 
 def delete_file(filename: str, location: str = "desktop") -> str:
-    """
-    Delete a file from a named folder (default: Desktop).
-    Moves to Recycle Bin if send2trash is available, otherwise hard-deletes.
-    """
-    base = _resolve_folder(location) or NAMED_FOLDERS["desktop"]
-    filepath = os.path.join(base, filename.strip())
-
-    if not os.path.exists(filepath):
-        # Search Desktop as fallback
-        fallback = os.path.join(NAMED_FOLDERS["desktop"], filename.strip())
-        if os.path.exists(fallback):
-            filepath = fallback
-        else:
-            return f"I couldn't find a file called '{filename}' in {location.title()}."
-
+    """Recycle one file. Never fall back to permanent deletion or another folder."""
+    target = _file_path(location, filename)
+    if not target.is_file():
+        return f"No file named '{filename}' in {location}."
     try:
-        # Prefer sending to Recycle Bin (safer)
-        import send2trash
-        send2trash.send2trash(filepath)
-        return f"Moved '{filename}' to the Recycle Bin."
+        from send2trash import send2trash
     except ImportError:
-        pass
-    except Exception as e:
-        return f"Couldn't move to Recycle Bin: {e}"
-
-    # Fall back to permanent delete
-    try:
-        os.remove(filepath)
-        return f"Permanently deleted '{filename}'."
-    except Exception as e:
-        return f"Couldn't delete '{filename}': {e}"
+        return "Recycle Bin support is missing. Run Start JARVIS.cmd to repair dependencies."
+    send2trash(str(target))
+    return f"Moved '{filename}' to the Recycle Bin."
 
 
 # ── Rename ────────────────────────────────────────────────────────────────────
 
 def rename_file(old_name: str, new_name: str, location: str = "desktop") -> str:
-    """
-    Rename a file inside a named folder.
-    Example: rename_file("notes.txt", "my_notes.txt")
-    """
-    base = _resolve_folder(location) or NAMED_FOLDERS["desktop"]
-    old_path = os.path.join(base, old_name.strip())
-    new_path = os.path.join(base, new_name.strip())
-
-    if not os.path.exists(old_path):
-        return f"I couldn't find '{old_name}' in {location.title()}."
-    if os.path.exists(new_path):
-        return f"A file named '{new_name}' already exists in {location.title()}."
-    try:
-        os.rename(old_path, new_path)
-        return f"Renamed '{old_name}' to '{new_name}'."
-    except Exception as e:
-        return f"Couldn't rename file: {e}"
+    old, new = _file_path(location, old_name), _file_path(location, new_name)
+    if not old.is_file():
+        return f"No file named '{old_name}' in {location}."
+    if new.exists():
+        return f"'{new_name}' already exists. Nothing was replaced."
+    old.rename(new)
+    return f"Renamed '{old_name}' to '{new_name}'."
 
 
 # ── Move ──────────────────────────────────────────────────────────────────────
 
 def move_file_to_downloads(filename: str, source: str = "desktop") -> str:
-    """
-    Move a file from source folder (default Desktop) to Downloads.
-    Example: move_file_to_downloads("report.pdf")
-    """
-    import shutil
-    src_base  = _resolve_folder(source) or NAMED_FOLDERS["desktop"]
-    dest_base = NAMED_FOLDERS["downloads"]
-    src_path  = os.path.join(src_base, filename.strip())
-    dest_path = os.path.join(dest_base, filename.strip())
-
-    if not os.path.exists(src_path):
-        return f"I couldn't find '{filename}' on your {source.title()}."
-    if os.path.exists(dest_path):
-        return f"A file named '{filename}' already exists in Downloads."
-    try:
-        shutil.move(src_path, dest_path)
-        return f"Moved '{filename}' to Downloads."
-    except Exception as e:
-        return f"Couldn't move file: {e}"
+    return move_file(filename, source, "downloads")
 
 def move_file(filename: str, source: str, destination: str) -> str:
-    """
-    Move a file between any two named folders.
-    Example: move_file("notes.txt", "desktop", "documents")
-    """
     import shutil
-    src_base  = _resolve_folder(source)
-    dest_base = _resolve_folder(destination)
-    if not src_base:
-        return f"I don't know the folder '{source}'."
-    if not dest_base:
-        return f"I don't know the folder '{destination}'."
-
-    src_path  = os.path.join(src_base, filename.strip())
-    dest_path = os.path.join(dest_base, filename.strip())
-
-    if not os.path.exists(src_path):
-        return f"I couldn't find '{filename}' in {source.title()}."
-    try:
-        shutil.move(src_path, dest_path)
-        return f"Moved '{filename}' from {source.title()} to {destination.title()}."
-    except Exception as e:
-        return f"Couldn't move file: {e}"
+    old, new = _file_path(source, filename), _file_path(destination, filename)
+    if not old.is_file():
+        return f"No file named '{filename}' in {source}."
+    if new.exists():
+        return f"'{filename}' already exists in {destination}. Nothing was replaced."
+    shutil.move(str(old), str(new))
+    return f"Moved '{filename}' from {source} to {destination}."
 
 
 # ── Disk space ────────────────────────────────────────────────────────────────
@@ -537,7 +421,7 @@ def show_all_drives_space() -> str:
 def take_screenshot() -> str:
     """Take a screenshot, save to /screenshots, and announce the filename."""
     os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
-    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     filepath = os.path.join(SCREENSHOTS_DIR, f"screenshot_{ts}.png")
     try:
         screenshot = pyautogui.screenshot()
@@ -558,18 +442,13 @@ def copy_to_clipboard(text: str) -> str:
         return f"Clipboard error: {e}"
 
 def read_clipboard() -> str:
-    try:
-        result = subprocess.run(
-            "powershell Get-Clipboard",
-            capture_output=True, text=True, shell=True
-        )
-        content = result.stdout.strip()
-        return f"Clipboard contains: {content}" if content else "Clipboard is empty."
-    except Exception as e:
-        return f"Couldn't read clipboard: {e}"
+    result = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
+                            capture_output=True, text=True, check=True, timeout=5,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return result.stdout.strip() or "Clipboard is empty."
 
 def list_desktop_files() -> str:
-    desktop = NAMED_FOLDERS["desktop"]
+    desktop = _resolve_folder("desktop")
     try:
         items = os.listdir(desktop)
         if not items:
@@ -586,30 +465,29 @@ def list_desktop_files() -> str:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def search_google(query: str) -> str:
-    url = f"https://www.google.com/search?q={query.replace(' ', '+')}"
-    webbrowser.open(url)
+    webbrowser.open("https://www.google.com/search?" + urlencode({"q": query}))
     return f"Searching Google for: {query}"
 
 def search_youtube(query: str) -> str:
-    url = f"https://www.youtube.com/results?search_query={query.replace(' ', '+')}"
-    webbrowser.open(url)
+    webbrowser.open("https://www.youtube.com/results?" + urlencode({"search_query": query}))
     return f"Searching YouTube for: {query}"
 
 def open_website(url: str) -> str:
-    if not url.startswith("http"):
+    if "://" not in url:
         url = "https://" + url
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or re.search(r"\s", url):
+        raise ValueError("Use an http or https website address.")
     webbrowser.open(url)
     return f"Opening {url}"
 
 def search_maps(location: str) -> str:
-    url = f"https://www.google.com/maps/search/{location.replace(' ', '+')}"
-    webbrowser.open(url)
+    webbrowser.open("https://www.google.com/maps/search/?" + urlencode({"api": 1, "query": location}))
     return f"Opening Google Maps for: {location}"
 
 def translate_text(query: str) -> str:
-    url = f"https://translate.google.com/?text={query.replace(' ', '+')}"
-    webbrowser.open(url)
-    return f"Opening Google Translate for: '{query}'"
+    webbrowser.open("https://translate.google.com/?" + urlencode({"text": query, "op": "translate"}))
+    return f"Opening Google Translate for: {query}"
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -626,23 +504,28 @@ def get_day() -> str:
     return f"Today is {datetime.datetime.now().strftime('%A')}."
 
 def shutdown_computer() -> str:
-    os.system("shutdown /s /t 5")
-    return "Shutting down the computer in 5 seconds."
+    subprocess.run(["shutdown", "/s", "/t", "30"], check=True, capture_output=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return "Shutting down in 30 seconds. Say cancel shutdown to abort."
 
 def restart_computer() -> str:
-    os.system("shutdown /r /t 5")
-    return "Restarting the computer in 5 seconds."
+    subprocess.run(["shutdown", "/r", "/t", "30"], check=True, capture_output=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return "Restarting in 30 seconds. Say cancel shutdown to abort."
 
 def lock_computer() -> str:
-    os.system("rundll32.exe user32.dll,LockWorkStation")
+    subprocess.run(["rundll32.exe", "user32.dll,LockWorkStation"], check=True, capture_output=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return "Computer locked."
 
 def sleep_computer() -> str:
-    os.system("rundll32.exe powrprof.dll,SetSuspendState 0,1,0")
-    return "Putting computer to sleep."
+    subprocess.run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], check=True, capture_output=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return "Sleep requested."
 
 def cancel_shutdown() -> str:
-    os.system("shutdown /a")
+    subprocess.run(["shutdown", "/a"], check=True, capture_output=True,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return "Shutdown cancelled."
 
 def get_ip_address() -> str:
@@ -678,57 +561,23 @@ def get_ram_usage() -> str:
 _active_timers: dict = {}
 
 def set_timer(seconds: int, label: str = "Timer") -> str:
-    def _ring():
-        try:
-            import winsound
-            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
-        except Exception:
-            pass
-        try:
-            from win10toast import ToastNotifier
-            ToastNotifier().show_toast("JARVIS Timer", f"⏰ {label} is done!", duration=5, threaded=True)
-        except Exception:
-            pass
-        logger.info(f"Timer '{label}' finished!")
-
-    t = threading.Timer(seconds, _ring)
-    t.daemon = True
-    t.start()
-    _active_timers[label] = t
-    mins, secs = divmod(seconds, 60)
-    if mins:
-        return f"Timer set for {mins} minute{'s' if mins > 1 else ''} and {secs} second{'s' if secs != 1 else ''}."
-    return f"Timer set for {seconds} second{'s' if seconds != 1 else ''}."
+    from app_state import Store
+    number = Store().schedule(label, seconds, "timer")
+    return f"Timer #{number} saved. Keep JARVIS running for alerts."
 
 def cancel_timer(label: str = "Timer") -> str:
-    t = _active_timers.pop(label, None)
-    if t:
-        t.cancel()
-        return f"Timer '{label}' cancelled."
-    return "No active timer to cancel."
+    from app_state import Store
+    return f"Cancelled {Store().cancel_reminders(kind='timer')} timer(s)."
 
 def open_calendar() -> str:
     os.startfile("outlookcal:")
     return "Opening Calendar."
 
 def take_note(text: str) -> str:
-    desktop = os.path.expanduser("~/Desktop")
-    notes_file = os.path.join(desktop, "jarvis_notes.txt")
-    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    try:
-        with open(notes_file, "a", encoding="utf-8") as f:
-            f.write(f"[{ts}] {text}\n")
-        return f"Note saved: '{text}'"
-    except Exception as e:
-        return f"Couldn't save note: {e}"
+    return write_to_notes(text)
 
 def show_notes() -> str:
-    desktop = os.path.expanduser("~/Desktop")
-    notes_file = os.path.join(desktop, "jarvis_notes.txt")
-    if os.path.exists(notes_file):
-        os.startfile(notes_file)
-        return "Opening your notes."
-    return "No notes found yet. Say 'take a note' to create one."
+    return read_notes_file()
 
 def type_text(text: str) -> str:
     try:
@@ -744,16 +593,7 @@ def type_text(text: str) -> str:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def calculate(expression: str) -> str:
-    cleaned = re.sub(r"[^0-9+\-*/().% ]", "", expression)
-    if not cleaned.strip():
-        return "I couldn't parse that expression."
-    try:
-        result = eval(cleaned, {"__builtins__": {}})
-        return f"The result is {result}"
-    except ZeroDivisionError:
-        return "Division by zero is undefined."
-    except Exception:
-        return f"I couldn't calculate '{expression}'."
+    return f"The result is {evaluate(expression):g}."
 
 def convert_units(value: float, from_unit: str, to_unit: str) -> str:
     conversions = {
@@ -763,7 +603,7 @@ def convert_units(value: float, from_unit: str, to_unit: str) -> str:
         ("kg", "pounds"): 2.20462,  ("pounds", "kg"): 0.453592,
         ("grams", "ounces"): 0.035274, ("ounces", "grams"): 28.3495,
         ("liters", "gallons"): 0.264172, ("gallons", "liters"): 3.78541,
-        ("ml", "fl oz"): 0.033814,  ("fl oz", "ml"): 29.5735,
+        ("ml", "floz"): 0.033814,  ("floz", "ml"): 29.5735,
         ("kmh", "mph"): 0.621371,   ("mph", "kmh"): 1.60934,
     }
     f = from_unit.lower().replace(" ", "")
@@ -788,9 +628,7 @@ def square_root(n: float) -> str:
     return f"The square root of {n} is {math.sqrt(n):.4f}"
 
 def percentage(value: float, total: float) -> str:
-    if total == 0:
-        return "Cannot divide by zero."
-    return f"{value} is {(value / total) * 100:.2f}% of {total}"
+    return f"{value:g}% of {total:g} is {value * total / 100:g}."
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -798,38 +636,24 @@ def percentage(value: float, total: float) -> str:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def get_weather(city: str = "") -> str:
-    target_city = city.strip() if city.strip() else WEATHER_CITY
+    target = city.strip() or WEATHER_CITY
+    key = os.environ.get("OPENWEATHERMAP_API_KEY", "")
+    if not key:
+        webbrowser.open("https://wttr.in/" + quote(target, safe=""))
+        return f"Opening current weather for {target}. Set OPENWEATHERMAP_API_KEY for an in-app report."
     if not REQUESTS_OK:
-        return "The 'requests' library is not installed."
-    if WEATHER_API_KEY == "YOUR_OPENWEATHERMAP_API_KEY":
-        webbrowser.open(f"https://wttr.in/{target_city.replace(' ', '+')}")
-        return (
-            f"I don't have a weather API key yet. "
-            f"Opening browser weather for {target_city}. "
-            f"Add your OpenWeatherMap API key in automation_tasks.py to enable voice weather."
-        )
+        return "Weather reports require requests. Run Start JARVIS.cmd to repair dependencies."
     try:
-        url = (
-            f"https://api.openweathermap.org/data/2.5/weather"
-            f"?q={target_city}&appid={WEATHER_API_KEY}&units=metric"
-        )
-        resp = requests.get(url, timeout=5)
-        data = resp.json()
-        if resp.status_code != 200:
-            return f"Couldn't fetch weather: {data.get('message', 'unknown error')}"
-        desc  = data["weather"][0]["description"]
-        temp  = data["main"]["temp"]
-        feels = data["main"]["feels_like"]
-        humid = data["main"]["humidity"]
-        wind  = data["wind"]["speed"]
-        return (
-            f"Weather in {data['name']}: {desc}. "
-            f"Temperature {temp:.0f}°C, feels like {feels:.0f}°C. "
-            f"Humidity {humid}%, wind {wind} m/s."
-        )
-    except Exception as e:
-        logger.error(f"Weather error: {e}")
-        return "I couldn't retrieve the weather right now."
+        response = requests.get("https://api.openweathermap.org/data/2.5/weather",
+                                params={"q": target, "appid": key, "units": "metric"}, timeout=10)
+    except requests.RequestException:
+        return "Weather is unavailable right now. Check your connection and try again."
+    if response.status_code != 200:
+        return f"Weather request failed ({response.status_code}). Check your city and API key."
+    data = response.json()
+    return (f"Current weather in {data['name']}: {data['weather'][0]['description']}. "
+            f"Temperature {data['main']['temp']:.0f} C, feels like {data['main']['feels_like']:.0f} C. "
+            f"Humidity {data['main']['humidity']}%.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -884,23 +708,15 @@ def motivate_me() -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  WHATSAPP & EMAIL (via pywhatkit)
+#  WHATSAPP & EMAIL DRAFTS
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def send_whatsapp(phone: str, message: str) -> str:
-    if not PYWHATKIT_OK:
-        return "pywhatkit is not installed. Run: pip install pywhatkit"
-    now = datetime.datetime.now()
-    send_hour   = now.hour
-    send_minute = now.minute + 2
-    if send_minute >= 60:
-        send_minute -= 60
-        send_hour = (send_hour + 1) % 24
-    try:
-        pwk.sendwhatmsg(phone, message, send_hour, send_minute, wait_time=15)
-        return f"WhatsApp message to {phone} scheduled for {send_hour:02d}:{send_minute:02d}."
-    except Exception as e:
-        return f"WhatsApp send failed: {e}"
+    number = phone.removeprefix("+")
+    if not number.isdigit() or not 7 <= len(number) <= 15:
+        raise ValueError("Use a phone number with country code.")
+    webbrowser.open(f"https://wa.me/{number}?" + urlencode({"text": message}))
+    return f"Opened a WhatsApp draft for {phone}. Review it and press Send in WhatsApp."
 
 def send_email_via_gmail(to: str, subject: str, body: str) -> str:
     import urllib.parse
@@ -923,22 +739,26 @@ def _open_youtube():
     webbrowser.open("https://www.youtube.com")
 
 def _launch_vscode():
-    username = os.getlogin()
-    path = VSCODE_PATH.format(username=username)
-    if os.path.exists(path):
-        subprocess.Popen([path])
+    path = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Microsoft VS Code" / "Code.exe"
+    if path.is_file():
+        subprocess.Popen([str(path)])
     else:
-        _run("code")
+        _run("Code.exe")
 
 def _run(command: str):
-    try:
-        if command.startswith("ms-") or command.startswith("microsoft"):
-            os.startfile(command)
-        else:
-            subprocess.Popen(command, shell=True)
-    except Exception as e:
-        logger.error(f"_run failed for '{command}': {e}")
-        raise
+    """Launch a known executable without interpreting shell metacharacters."""
+    import shutil
+    resolved = shutil.which(command)
+    if not resolved and os.name == "nt":
+        import winreg
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(hive, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + command) as key:
+                    resolved = winreg.QueryValue(key, None)
+                    break
+            except OSError:
+                continue
+    subprocess.Popen([resolved or command])
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -948,7 +768,7 @@ def _run(command: str):
 def spotify_open() -> str:
     """Open Spotify desktop app or Spotify Web."""
     try:
-        subprocess.Popen("Spotify.exe", shell=True)
+        _run("Spotify.exe")
         return "Opening Spotify."
     except Exception:
         webbrowser.open("https://open.spotify.com")
@@ -956,7 +776,7 @@ def spotify_open() -> str:
 
 def spotify_play_song(query: str) -> str:
     """Search for a song on Spotify Web."""
-    url = f"https://open.spotify.com/search/{query.replace(' ', '%20')}"
+    url = "https://open.spotify.com/search/" + quote(query, safe="")
     webbrowser.open(url)
     return f"Searching Spotify for: {query}"
 
@@ -991,8 +811,10 @@ def get_open_windows() -> str:
     """Return a list of currently running visible application windows."""
     try:
         result = subprocess.run(
-            'powershell "Get-Process | Where-Object {$_.MainWindowTitle} | Select-Object -ExpandProperty MainWindowTitle"',
-            capture_output=True, text=True, shell=True
+            ["powershell", "-NoProfile", "-Command",
+             "Get-Process | Where-Object {$_.MainWindowTitle} | Select-Object -ExpandProperty MainWindowTitle"],
+            capture_output=True, text=True, timeout=5, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
         )
         titles = [t.strip() for t in result.stdout.strip().splitlines() if t.strip()]
         if not titles:
@@ -1116,35 +938,9 @@ def go_forward() -> str:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def set_reminder(minutes: int, message: str) -> str:
-    """
-    Set a reminder that speaks and shows a notification after N minutes.
-    Unlike a timer, a reminder has a custom spoken message.
-    """
-    def _remind():
-        try:
-            import winsound
-            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
-        except Exception:
-            pass
-        try:
-            from win10toast import ToastNotifier
-            ToastNotifier().show_toast(
-                "JARVIS Reminder",
-                f"⏰ Reminder: {message}",
-                duration=8,
-                threaded=True,
-            )
-        except Exception:
-            pass
-        logger.info(f"Reminder fired: {message}")
-
-    t = threading.Timer(minutes * 60, _remind)
-    t.daemon = True
-    t.start()
-    return (
-        f"Reminder set for {minutes} minute{'s' if minutes > 1 else ''}: '{message}'. "
-        f"I'll notify you then."
-    )
+    from app_state import Store
+    number = Store().schedule(message, minutes * 60)
+    return f"Reminder #{number} saved. Keep JARVIS running for alerts."
 
 def set_alarm_time(hour: int, minute: int) -> str:
     """Set an alarm for a specific HH:MM time today (or tomorrow if past)."""
@@ -1315,3 +1111,21 @@ def open_narrator() -> str:
     _run("narrator.exe")
     return "Opening Narrator."
 
+
+
+def _file_path(location: str, name: str) -> Path:
+    """Constrain file commands to one direct child of the chosen folder."""
+    base = _resolve_folder(location)
+    if not base:
+        raise ValueError(f"Unknown folder: {location}")
+    if not name or name != name.strip() or re.search(r'[<>:"/\\\\|?*\x00-\x1f]', name):
+        raise ValueError("Use a plain file name without path separators or reserved characters.")
+    if name in (".", "..") or name.endswith((".", " ")):
+        raise ValueError("Use a valid file name.")
+    if re.fullmatch(r"(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", name.split(".")[0], re.I):
+        raise ValueError("That name is reserved by Windows.")
+    root = Path(base).resolve()
+    target = root / name
+    if target.is_symlink() or target.resolve().parent != root:
+        raise ValueError("The file must be directly inside the selected folder.")
+    return target

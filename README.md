@@ -1,297 +1,197 @@
-# J.A.R.V.I.S — AI Voice Controlled Desktop Assistant
+# J.A.R.V.I.S — Voice Command Centre
 
-> **Just A Rather Very Intelligent System**  
-> A JARVIS-style AI assistant for Windows 10/11, built entirely with Python and PyQt5.
+A Windows assistant with automatic **Hey JARVIS** activation, local speech
+recognition, a downloaded neural voice, and a reactor-style interface.
 
----
+## Turn it on and speak
 
-## Features
+Double-click **JARVIS Desktop Assistant** on your desktop or **Start JARVIS.cmd**.
+The microphone starts automatically unless disabled in Configuration. JARVIS uses
+the downloaded **Alan British English neural voice**, with Windows speech as a fallback.
 
-- 🎤 **Voice recognition** — speak naturally, JARVIS listens via Google Speech API
-- 🔊 **Voice responses** — pyttsx3 text-to-speech with configurable voice/speed
-- 🖥️ **Futuristic GUI** — animated dark dashboard with real-time system stats
-- ⚙️ **Desktop automation** — open/close apps, window snapping, screenshots
-- 🎵 **Media control** — play/pause, next/previous track, volume control
-- 📂 **File management** — create folders/files, open system folders
-- 📊 **System monitoring** — live CPU, RAM, battery, disk usage
-- 📖 **Wikipedia search** — instant spoken knowledge summaries
-- ⏱️ **Timers & notes** — voice-activated timers and note-taking
-- 🌦️ **Weather** — current weather via OpenWeatherMap API
-- 🧮 **Math** — calculations, unit conversions, square roots, percentages
-- 🎲 **Fun** — jokes, coin flip, dice roll, magic 8-ball, motivational quotes
-- 📨 **Messaging** — WhatsApp messages, Gmail compose via pywhatkit
+Say **“Hey Jarvis, open Chrome”**, or say **“Hey Jarvis”**, wait for its reply, and
+then speak your command. Typing is available under **Keyboard backup**.
 
----
+**Start JARVIS.cmd** creates the private Python environment and installs voice
+packages and models on first use. For another computer, install Python 3.11–3.13
+from [python.org](https://www.python.org/downloads/windows/) first, with PATH enabled.
+The first installation requires internet access; voice activation, recognition,
+and spoken responses run locally after the downloads. If voice setup fails, the
+app opens with keyboard input. **Start JARVIS.cmd --text** skips voice installation
+and opens with the microphone and spoken replies off.
 
-## Folder Structure
+**Enable Voice.cmd** installs or repairs the voice system. In **Configuration**,
+choose the microphone by name, adjust speech speed, and control automatic activation.
+**Direct commands** lets you omit the wake phrase while the JARVIS window is active;
+turn it off to require Hey JARVIS. **Pause between commands** controls the quiet gap
+after a command or spoken reply.
+The **Mute microphone** button releases the microphone. **Speak now / F8** accepts
+a command without its wake phrase. **Stop reply / Escape** stops neural playback.
 
-```
-jarvis_ai_assistant/
-├── main.py                 # Entry point
-├── voice_engine.py         # Speech-to-text + text-to-speech
-├── command_processor.py    # Command parsing and dispatch
-├── automation_tasks.py     # All automation actions
-├── gui_interface.py        # PyQt5 GUI dashboard
-├── system_monitor.py       # psutil system metrics
-│
-├── assets/
-├── screenshots/            # Auto-saved screenshots
-├── requirements.txt
-└── README.md
-```
+## Mark III interface
 
----
+The voice interface now centres on an animated cyan reactor, live microphone
+activity, system telemetry, and a spoken-command transcript. Top navigation opens
+missions and notes, command protocols, activity history, and configuration.
+**F11** toggles fullscreen.
 
-## Installation
+Tasks, notes, reminders, alarms, focus timers, history export, and optional Ollama
+questions remain available. [Read the voice guide](docs/VOICE.md) for details and
+model sources. The current revision passes 76 automated tests, including voice
+cancellation, setup recovery, and desktop controls. The installed speech models
+also pass a generated-audio synthesis and transcription check.
 
-### 1. Install Python 3.9+
-Download from [python.org](https://www.python.org/downloads/)
+## Try these commands
 
-### 2. Install PyAudio first (Windows needs special handling)
-```bash
-pip install pyaudio
-```
-> If it fails, download the matching `.whl` from https://www.lfd.uci.edu/~gohlke/pythonlibs/#pyaudio  
-> Then: `pip install PyAudio‑0.2.14‑cp39‑cp39‑win_amd64.whl`
+| Command | Result |
+| --- | --- |
+| Hey JARVIS, open Chrome | Open Chrome |
+| Open my Documents | Open a Windows folder |
+| Search Python tutorials | Search Google |
+| Search YouTube lo-fi music | YouTube results |
+| Wikipedia Python | Online summary |
+| Take a note Build a reading app | Save a note with original capitalization |
+| Add task Review the project | Create a task |
+| Complete task 1 | Check off a task by ID |
+| Show my notes / Show tasks | Read saved items |
+| Set a timer for 1 hour 30 minutes | Save a countdown |
+| Remind me in 30 seconds to Stretch | Save a reminder |
+| Set alarm for 7:30 am | Next occurrence of that local time |
+| Start focus session | Start a 25-minute timer |
+| Cancel timer | Cancel countdown timers, including focus sessions |
+| Cancel reminder 2 | Cancel a specific reminder/timer/alarm |
+| Calculate (25 plus 5) times 4 | 120 |
+| What is 15 percent of 200 | 30 |
+| Convert -10 celsius to fahrenheit | Temperature conversion |
+| Take a screenshot | Save an image in the local data folder |
+| Create folder Projects in documents | Create a folder |
+| Create file Ideas | Create Ideas.txt on Desktop without overwriting |
+| Delete file Plans.txt from downloads | Confirm before moving to Recycle Bin |
+| CPU usage / Battery status / Disk space | System information |
+| Pause music / Increase volume | Media controls |
+| Open new tab / Snap left | Act on the previous window after minimizing JARVIS |
+| Shutdown computer | Confirm, then schedule shutdown in 30 seconds |
+| Cancel shutdown | Abort scheduled shutdown/restart |
+| Send WhatsApp to +919876543210 Hello | Open a draft; you press Send |
+| Send email to user@example.com subject Hi body Hello | Open Gmail compose |
+| Goodbye | Exit JARVIS |
 
-### 3. Install all dependencies
-```bash
-pip install -r requirements.txt
-```
+**Ctrl+K** opens the keyboard backup. **F8** arms voice input without a wake phrase.
+These shortcuts work while JARVIS is focused; Hey JARVIS works while the app is running
+in the background too.
 
-### 4. (Optional) Enable weather voice responses
-- Sign up free at [openweathermap.org](https://openweathermap.org/api)
-- Open `automation_tasks.py` and replace:  
-  `WEATHER_API_KEY = "YOUR_OPENWEATHERMAP_API_KEY"`  
-  with your actual key, and set `WEATHER_CITY` to your default city.
+Say **Confirm** / **Cancel**, or use the on-screen buttons, when requested. Confirmations
+expire after 30 seconds; another command clears them. Force-closing an application
+can discard unsaved changes. Keyboard/window actions minimize JARVIS to act on the
+previous window.
 
----
+### Reminders and existing notes
 
-## Running JARVIS
+Keep JARVIS running for alerts. Enable **Keep running when the window closes** to
+leave it in the tray. Use the tray menu to reopen or quit. Reminders survive
+restarts, and missed reminders appear when you reopen the app. JARVIS does not
+wake a sleeping or powered-off computer. Windows notification settings can affect
+the visibility of alerts.
 
-```bash
-python main.py
-```
+Existing jarvis_notes.txt files stay in place. **Missions & notes → Import a text
+file** copies a UTF-8 text file into the new notebook.
 
----
+### Optional weather and AI
 
-## Full Voice Command Reference
+The saved city is used by **Weather**; **Weather in Tokyo** overrides it for one
+request. Weather opens in a browser by default. For an in-app report, set the
+**OPENWEATHERMAP_API_KEY** environment variable to your own
+[OpenWeatherMap key](https://openweathermap.org/api), then restart. Do not commit
+a real key. The forecast alias currently shows current weather, not a multi-day forecast.
 
-### 🗣️ Greetings & Identity
-| Say | Response |
-|---|---|
-| `"Hello"` / `"Hey JARVIS"` | Greeting |
-| `"Who are you?"` | Self-introduction |
-| `"How are you?"` | Status report |
-| `"Thank you"` | Acknowledgement |
+For AI, run [Ollama](https://ollama.com/) on this computer and install a model of your
+choice. Enter its exact installed model name in Settings, save, then try
+**Ask Explain how a rainbow forms**.
 
-### 🕐 Time & Date
-| Say | Response |
-|---|---|
-| `"What is the time"` | Current time |
-| `"What is the date"` | Current date |
-| `"What day is it"` | Current day of week |
+Requests use [Ollama's chat API](https://docs.ollama.com/api/chat) at 127.0.0.1:11434.
+Only the current question is sent; files, notes, and history are not attached.
+Local models run locally; cloud models configured in Ollama may use its cloud
+service. Answers are text only and never execute desktop commands. Leave the
+model field blank to disable AI.
 
-### 📖 Wikipedia
-| Say | Response |
-|---|---|
-| `"Wikipedia Python"` | Wikipedia summary of Python |
-| `"Wiki Machine Learning"` | Wikipedia summary of ML |
+## Data and troubleshooting
 
-### 💻 Open Applications
-| Say | Opens |
-|---|---|
-| `"Open Chrome"` | Google Chrome |
-| `"Open Firefox"` | Firefox |
-| `"Open Edge"` | Microsoft Edge |
-| `"Open YouTube"` | YouTube in browser |
-| `"Open Gmail"` | Gmail in browser |
-| `"Open GitHub"` | GitHub in browser |
-| `"Open WhatsApp"` | WhatsApp Web |
-| `"Open Netflix"` | Netflix in browser |
-| `"Open Spotify"` | Spotify Web |
-| `"Open ChatGPT"` | ChatGPT in browser |
-| `"Open Notepad"` | Notepad |
-| `"Open Calculator"` | Calculator |
-| `"Open VS Code"` | Visual Studio Code |
-| `"Open Paint"` | MS Paint |
-| `"Open File Explorer"` | File Explorer |
-| `"Open Task Manager"` | Task Manager |
-| `"Open Settings"` | Windows Settings |
-| `"Open Control Panel"` | Control Panel |
-| `"Open Snipping Tool"` | Snipping Tool |
-| `"Open PowerShell"` | PowerShell |
-| `"Open Terminal"` | Windows Terminal |
-| `"Open Word"` | Microsoft Word |
-| `"Open Excel"` | Microsoft Excel |
-| `"Open PowerPoint"` | Microsoft PowerPoint |
-| `"Open Calendar"` | Calendar app |
+Settings has a button to open **%LOCALAPPDATA%/Jarvis**, containing:
 
-### ❌ Close Applications
-| Say | Action |
-|---|---|
-| `"Close Chrome"` | Force-closes Chrome |
-| `"Close Notepad"` | Force-closes Notepad |
-| `"Close Spotify"` | Force-closes Spotify |
-| `"Close Discord"` | Force-closes Discord |
-| `"Close VS Code"` | Force-closes VS Code |
+- **jarvis.db**: settings, notes, tasks, reminders, and history.
+- **jarvis.log**: rotating diagnostic log.
+- **screenshots/**: captured images.
 
-### 🪟 Window Control
-| Say | Action |
-|---|---|
-| `"Minimize window"` | Minimize active window |
-| `"Maximize window"` | Maximize active window |
-| `"Close window"` | Close active window (Alt+F4) |
-| `"Switch window"` | Alt+Tab |
-| `"Show desktop"` | Win+D |
-| `"Snap left"` | Snap window to left half |
-| `"Snap right"` | Snap window to right half |
+Set **JARVIS_DATA_DIR** before launch for another local profile. Each profile is
+limited to one running app instance. Back up its folder with JARVIS closed.
 
-### 🎵 Media Control
-| Say | Action |
-|---|---|
-| `"Play music"` / `"Pause music"` | Toggle play/pause |
-| `"Next song"` / `"Skip song"` | Next track |
-| `"Previous song"` / `"Go back"` | Previous track |
-| `"Stop music"` | Stop media |
-| `"Play Shape of You on YouTube"` | Search & play on YouTube |
+| Problem | Next step |
+| --- | --- |
+| Python not found | Install supported Python with PATH enabled |
+| Setup interrupted / packages missing | Run Start JARVIS.cmd --repair |
+| Voice installation fails | Use typed commands; retry Enable Voice.cmd on Python 3.11–3.13 |
+| Microphone unavailable | Check Windows permissions, input device, and saved microphone index |
+| Nothing recognized | Speak after Ready; check microphone input, boost, and model status |
+| An app does not open | Verify it is installed; some installations need their executable on PATH |
+| Already running | Open the existing window or double-click the JARVIS tray icon |
+| Ollama unavailable | Start your local server and verify the model name |
+| Shortcut broken after moving the project | Run the launcher and recreate the shortcut |
 
-### 🔊 Volume
-| Say | Action |
-|---|---|
-| `"Increase volume"` / `"Louder"` | Volume up |
-| `"Decrease volume"` / `"Quieter"` | Volume down |
-| `"Mute"` | Toggle mute |
+Run **Start JARVIS.cmd --diagnose** from the project folder for diagnostics.
+This reports package, model, and runtime status without downloading or reinstalling anything.
 
-### 🔍 Web Search
-| Say | Action |
-|---|---|
-| `"Search Python tutorials"` | Google search |
-| `"Google artificial intelligence"` | Google search |
-| `"Search YouTube lo-fi music"` | YouTube search |
-| `"Find on maps New York"` | Google Maps |
-| `"Translate hello to Spanish"` | Google Translate |
-| `"Go to github.com"` | Open website directly |
+## Development
 
-### 📂 Files & Folders
-| Say | Action |
-|---|---|
-| `"Open my Documents"` | Opens Documents folder |
-| `"Open my Downloads"` | Opens Downloads folder |
-| `"Open Desktop"` | Opens Desktop folder |
-| `"Open Pictures"` | Opens Pictures folder |
-| `"Create folder Projects"` | Creates folder on Desktop |
-| `"Create file notes"` | Creates notes.txt on Desktop |
-| `"List desktop files"` | Lists Desktop contents |
-| `"Take a screenshot"` | Saves screenshot to /screenshots |
-| `"Copy to clipboard Hello world"` | Copies text to clipboard |
-| `"Read clipboard"` | Reads clipboard contents |
+~~~powershell
+py -3.12 -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+.venv/Scripts/python.exe main.py
+.venv/Scripts/python.exe -m unittest discover -s tests -v
+.venv/Scripts/python.exe -m pip check
+.venv/Scripts/python.exe scripts/check_voice.py  # Requires installed voice packages and models
+.venv/Scripts/python.exe scripts/render_ui.py   # Saves all pages under .test-data/screens
+~~~
 
-### 📝 Notes & Productivity
-| Say | Action |
-|---|---|
-| `"Take a note buy groceries"` | Appends to jarvis_notes.txt |
-| `"Show my notes"` | Opens notes file in Notepad |
-| `"Set a timer for 5 minutes"` | 5-minute countdown |
-| `"Set a timer for 1 hour 30 minutes"` | 90-minute countdown |
-| `"Cancel timer"` | Cancels active timer |
-| `"Open my calendar"` | Opens Calendar app |
-| `"Type hello world"` | Types text into focused window |
+Desktop packages are in requirements.txt. Local voice activation and neural speech
+packages are in requirements-voice.txt; the launcher installs both. Speech models
+are downloaded by voice_assets.py into the local data folder. Windows 10/11 is
+the desktop target; automation is Windows-specific.
 
-### ⚙️ System Commands
-| Say | Action |
-|---|---|
-| `"Shutdown computer"` | Shuts down in 5 seconds |
-| `"Restart computer"` | Restarts in 5 seconds |
-| `"Cancel shutdown"` | Cancels pending shutdown |
-| `"Lock computer"` | Locks Windows session |
-| `"Sleep computer"` | Puts PC to sleep |
-| `"What is my IP address"` | Returns local IP |
-| `"Battery status"` | Battery % and charge status |
-| `"CPU usage"` | Current CPU % |
-| `"RAM usage"` | Current RAM usage |
+| Module | Responsibility |
+| --- | --- |
+| main.py / bootstrap.py | Startup, checks, diagnostics, instance lock |
+| ui_workspace.py | Qt dashboard and worker lifecycle |
+| gui_interface.py | Compatibility exports |
+| command_catalog.py / command_processor.py | Examples, dispatch, confirmation |
+| automation_tasks.py | Desktop and web actions |
+| app_state.py | SQLite persistence and preferences |
+| voice_engine.py / handsfree.py / voice_assets.py | Continuous local recognition and neural speech |
+| reactor_ui.py | Animated reactor and microphone activity |
+| ai_client.py | Optional AI questions |
+| system_monitor.py | Nonblocking system metrics |
+| shortcuts.py / scripts/ | Windows launchers and shortcuts |
 
-### 🧮 Math & Conversions
-| Say | Result |
-|---|---|
-| `"Calculate 25 times 4"` | 100 |
-| `"What is 15 plus 37"` | 52 |
-| `"Compute 144 divided by 12"` | 12 |
-| `"Square root of 81"` | 9 |
-| `"What is 45 percentage of 200"` | 22.5% |
-| `"Convert 100 km to miles"` | 62.1371 miles |
-| `"Convert 70 kg to pounds"` | 154.324 pounds |
-| `"Convert 100 celsius to fahrenheit"` | 212°F |
-| `"Convert 5 liters to gallons"` | 1.3209 gallons |
-
-### 🌦️ Weather
-| Say | Action |
-|---|---|
-| `"Weather"` | Weather for default city |
-| `"Weather in Tokyo"` | Weather for Tokyo |
-| `"Temperature in Paris"` | Temperature in Paris |
-| `"Forecast for London"` | Forecast for London |
-
-### 🎲 Fun & Extras
-| Say | Response |
-|---|---|
-| `"Tell me a joke"` | Random programmer joke |
-| `"Flip a coin"` | Heads or Tails |
-| `"Roll a dice"` | 1–6 |
-| `"Roll a 20-sided dice"` | 1–20 |
-| `"Magic 8 ball will I succeed"` | Random answer |
-| `"Motivate me"` | Inspirational quote |
-
-### 📨 Messaging
-| Say | Action |
-|---|---|
-| `"Send WhatsApp to +919876543210 hello there"` | Sends WhatsApp message |
-| `"Send email to user@example.com subject Hi body Hello"` | Opens Gmail compose |
-| `"Compose email"` | Opens blank Gmail compose |
-
-### 🚪 Exit
-| Say | Action |
-|---|---|
-| `"Exit"` / `"Goodbye"` / `"Stop JARVIS"` | Shuts down the assistant |
-
----
-
-## VS Code Setup
-
-1. Open the `jarvis_ai_assistant` folder in VS Code
-2. Select Python 3.9+ interpreter (`Ctrl+Shift+P` → "Python: Select Interpreter")
-3. Open integrated terminal (`Ctrl+\``)
-4. Run: `pip install -r requirements.txt`
-5. Press `F5` or run `python main.py`
-
----
-
-## Troubleshooting
-
-| Problem | Solution |
-|---|---|
-| `pyaudio` install error | Use prebuilt `.whl` from Gohlke's page |
-| Microphone not detected | Check Windows microphone permissions (Settings → Privacy → Microphone) |
-| "Could not understand audio" | Speak clearly; reduce background noise |
-| Chrome not opening | Verify Chrome is at default install path |
-| Weather says "no API key" | Add your OpenWeatherMap key in `automation_tasks.py` |
-| WhatsApp send fails | Ensure you're logged in to WhatsApp Web in Chrome |
-
----
-
-## Future Improvements
-
-- [ ] Wake word detection ("Hey JARVIS")
-- [ ] Face recognition login via OpenCV
-- [ ] Spotify API integration (full playback control)
-- [ ] ChatGPT / Claude AI for open-ended questions
-- [ ] Command history export (CSV/PDF)
-- [ ] Custom hotkey to toggle listening
-- [ ] IoT device control via MQTT
-- [ ] Multi-language support
-
----
+See [the review](docs/REVIEW.md) for fixed issues and validation scope. CI is
+configured for Python 3.11–3.13 on Windows. Hardware and external services require
+separate live testing.
 
 ## License
 
-MIT License — free for personal and educational use.
+The original project declares the MIT License. Downloaded voice models and third-party
+speech engines retain their own licenses; see [voice model notices](docs/VOICE.md).
+
+### Repairing voice startup
+
+Close JARVIS and double-click **Repair JARVIS.cmd**. This reinstalls dependencies
+and downloads fresh voice models while keeping saved notes, tasks, and settings.
+The application loads its speech runtime before Qt to avoid the Windows DLL
+conflict. The voice panel identifies Alan or the Windows speech fallback.
+See [the voice guide](docs/VOICE.md) for microphone controls and recovery.
+
+### Indian English and live subtitles
+
+Indian-English recognition is selected by default. Configuration includes a
+speech accent selector, microphone refresh, and input boost. Live captions show
+what the microphone heard, while JARVIS subtitles follow spoken reply segments.
+Toggle the caption panel with **CC Subtitles**; it stays available across tabs.
+All speech processing remains local. See [the voice guide](docs/VOICE.md).
