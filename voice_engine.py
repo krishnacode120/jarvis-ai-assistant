@@ -55,6 +55,10 @@ class VoiceEngine:
             return self._listen_generation
 
     @property
+    def is_transcribing(self):
+        return self._transcribing.is_set()
+
+    @property
     def pause_remaining(self):
         return max(0.0, self._quiet_until - time.monotonic())
 
@@ -153,6 +157,7 @@ class VoiceEngine:
             has_signal = False
             deadline = resume_window = 0.0
             suspended = False
+            last_direct = None
             last_partial = last_quality = ""
             last_level = 0.0
 
@@ -221,6 +226,9 @@ class VoiceEngine:
                         deadline = 0.0
                         reset_phrase()
                         ready_state()
+                    if last_direct != direct_mode():
+                        last_direct = direct_mode()
+                        ready_state()
                     try:
                         data = audio.get(timeout=0.1)
                     except queue.Empty:
@@ -248,6 +256,9 @@ class VoiceEngine:
                             last_quality = quality
                         last_level = now
                     recording.extend(data)
+                    if not has_signal:
+                        # Keep a little pre-roll, without counting idle silence as a long command.
+                        del recording[:-rate * 2]
                     if len(recording) > rate * 2 * 30:
                         reset_phrase()
                         on_quality("Use one command under 30 seconds, then pause")
@@ -256,6 +267,7 @@ class VoiceEngine:
                     if not recognizer.AcceptWaveform(data):
                         partial = json.loads(recognizer.PartialResult()).get("partial", "")
                         if partial and partial != last_partial:
+                            has_signal = True
                             last_partial = partial
                             on_transcript(partial, False)
                             on_partial(partial)
@@ -451,6 +463,7 @@ class VoiceEngine:
             if com is not None:
                 com.CoUninitialize()
             with self._thread_lock:
+                self._quiet_until = time.monotonic() + self.settings.command_gap_seconds
                 self._speaking = False
                 self._clear_speech_queue()
                 self._speech_thread = None

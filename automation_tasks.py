@@ -113,11 +113,13 @@ def open_application(app_name: str) -> str:
     for key, action in app_map.items():
         if key == app_name:
             try:
-                action()
+                outcome = action()
+                if outcome is False:
+                    return f"Could not open {key.title()}. Check your default browser in Windows Settings."
                 return f"Opening {key.title()}"
             except Exception as e:
                 logger.error(f"Failed to open {key}: {e}")
-                return f"Sorry, I couldn't open {key}."
+                return f"I couldn't open {key}. Check that it is installed and can open from the Windows Start menu."
 
     return f"I don't know how to open '{app_name}'."
 
@@ -730,13 +732,18 @@ def send_email_via_gmail(to: str, subject: str, body: str) -> str:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _launch_chrome():
-    if os.path.exists(CHROME_PATH):
-        subprocess.Popen([CHROME_PATH])
-    else:
-        webbrowser.open("https://www.google.com")
+    for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"),
+                 os.environ.get("LOCALAPPDATA")):
+        if base:
+            path = Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if path.is_file():
+                return subprocess.Popen([str(path)])
+    return _run("chrome.exe")
+
 
 def _open_youtube():
-    webbrowser.open("https://www.youtube.com")
+    return webbrowser.open("https://www.youtube.com")
+
 
 def _launch_vscode():
     path = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Microsoft VS Code" / "Code.exe"
@@ -758,7 +765,7 @@ def _run(command: str):
                     break
             except OSError:
                 continue
-    subprocess.Popen([resolved or command])
+    return subprocess.Popen([resolved or command])
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

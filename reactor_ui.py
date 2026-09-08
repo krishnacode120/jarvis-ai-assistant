@@ -37,7 +37,7 @@ class Reactor(QWidget):
         radius = min(self.width(), self.height()) / 2 - 30
         active = self.mode in ("listening", "speaking", "processing")
         color = QColor("#33d9ff" if self.mode not in ("muted", "error") else "#526777")
-        if self.mode == "processing":
+        if self.mode in ("processing", "paused"):
             color = QColor("#ffbc63")
         pulse = self.level if self.mode == "listening" else (0.5 + 0.5 * math.sin(self.phase / 7)) if self.mode == "speaking" else 0.12
         glow = QRadialGradient(0, 0, radius * 1.18)

@@ -13,6 +13,7 @@ from app_state import Store
 from command_catalog import EXACT, COMMANDS
 from safe_math import evaluate
 from command_text import prepare_command
+from spoken_commands import normalize_spoken_command
 
 logger = logging.getLogger(__name__)
 CONFIRM = {"shutdown_computer", "restart_computer", "sleep_computer", "lock_computer",
@@ -56,7 +57,7 @@ class CommandProcessor:
         raw = command.strip()
         if not raw:
             return "Say Hey Jarvis followed by your command.", "no_input"
-        text = prepare_command(raw)
+        text = normalize_spoken_command(prepare_command(raw))
         key = text.casefold().rstrip("?!.").strip()
         try:
             if key in ("confirm", "confirm action"):
@@ -106,6 +107,19 @@ class CommandProcessor:
                           "without an AI account. Configure an Ollama model in Configuration for 'ask' questions.")
         if key in ("thanks", "thank you", "cheers", "good job", "well done"):
             return Action("thanks", lambda: "You're welcome. Ready when you are.")
+
+        m = match(
+            r"(?:what(?: is|'s) (?:the )?(?:current )?time(?: is it)?|what time is it|"
+            r"tell me (?:the )?(?:current )?time|(?:current )?time)"
+            r"(?: right now| now)?(?: (?:in|at|for) (.+))?")
+        if m:
+            return Action("get_time", lambda: self._time_at(m[1])) if m[1] else self.action("get_time")
+        m = match(
+            r"(?:(?:what(?: is|'s)|how is|how's) (?:the )?|tell me (?:the )?)?"
+            r"(?:weather|temperature|forecast)(?: like)?(?: right now| now| today)?"
+            r"(?: (?:in|for|at) (.+?))?(?: right now| now| today)?")
+        if m:
+            return self.action("get_weather", m[1] or self.store.settings().weather_city)
 
         # Payload routes precede generic commands, preserving notes, paths and names.
         m = match(r"(?:take a note|note down|remember that|write a note|jot this down|write in notes|add to notes|note this down|write this down|dictate to notes|save to notes)\s+(.+)")
@@ -183,9 +197,6 @@ class CommandProcessor:
         m = match(r"(?:wikipedia|wiki|tell me about)\s+(.+)")
         if m:
             return Action("wikipedia", lambda: self._wiki(m[1]))
-        m = match(r"(?:weather|temperature|forecast)(?: (?:in|for) (.+))?")
-        if m:
-            return self.action("get_weather", m[1] or self.store.settings().weather_city)
         m = match(r"(?:ask ai|ask)\s+(.+)")
         if m:
             return Action("ask_ai", lambda: self._ask(m[1]))
@@ -240,11 +251,44 @@ class CommandProcessor:
         m = match(r"close\s+(.+)")
         if m:
             return self.action("close_application", m[1])
-        m = match(r"open\s+(.+)")
+        m = match(r"(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+(?:app|application|browser))?")
         if m:
             return self.action("open_application", m[1])
-        return Action("unknown", lambda: "I don't recognize that command yet. Browse the Protocols tab, "
+        return Action("unknown", lambda: f"I heard '{text}', but I don't have that command. Browse the Protocols tab, "
                       "use 'search …' for a web search, or 'ask …' with a configured AI model.")
+
+    @staticmethod
+    def _time_at(place):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        zones = {
+            "japan": "Asia/Tokyo", "tokyo": "Asia/Tokyo", "osaka": "Asia/Tokyo",
+            "india": "Asia/Kolkata", "kolkata": "Asia/Kolkata", "calcutta": "Asia/Kolkata",
+            "delhi": "Asia/Kolkata", "new delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata",
+            "chennai": "Asia/Kolkata", "bangalore": "Asia/Kolkata", "bengaluru": "Asia/Kolkata",
+            "london": "Europe/London", "uk": "Europe/London", "united kingdom": "Europe/London",
+            "paris": "Europe/Paris", "berlin": "Europe/Berlin", "rome": "Europe/Rome",
+            "dubai": "Asia/Dubai", "uae": "Asia/Dubai", "singapore": "Asia/Singapore",
+            "nepal": "Asia/Kathmandu", "kathmandu": "Asia/Kathmandu",
+            "sri lanka": "Asia/Colombo", "colombo": "Asia/Colombo",
+            "beijing": "Asia/Shanghai", "shanghai": "Asia/Shanghai",
+            "seoul": "Asia/Seoul", "hong kong": "Asia/Hong_Kong",
+            "new york": "America/New_York", "los angeles": "America/Los_Angeles",
+            "san francisco": "America/Los_Angeles", "chicago": "America/Chicago",
+            "toronto": "America/Toronto", "vancouver": "America/Vancouver",
+            "sydney": "Australia/Sydney", "melbourne": "Australia/Melbourne",
+            "perth": "Australia/Perth", "auckland": "Pacific/Auckland",
+            "utc": "UTC", "gmt": "Etc/GMT",
+        }
+        zone = zones.get(place.casefold().strip())
+        if zone is None and "/" in place:
+            zone = place
+        if zone is None:
+            raise ValueError("Name a supported city, such as Tokyo, Delhi, London, New York, or Sydney.")
+        try:
+            now = dt.datetime.now(ZoneInfo(zone))
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("That time zone is unavailable. Run Start JARVIS.cmd to install time-zone data.") from exc
+        return f"In {place.title()}, it is {now:%I:%M %p} on {now:%A, %d %B} ({now:%Z})."
 
     def _schedule(self, label, seconds, kind):
         number = self.store.schedule(label, seconds, kind)

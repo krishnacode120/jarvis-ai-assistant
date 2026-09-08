@@ -1,11 +1,33 @@
-# Completion review — 8 September 2026
+# Project review — 8 September 2026
 
-The current Windows desktop app includes continuous local voice input, neural
+The Windows desktop app includes continuous local voice input, neural
 speech, captions, typed commands, a five-page workspace, persistent tasks and
 notes, timers and reminders, desktop automation, command history, and optional
 Ollama questions. Existing user data and the earlier project changes were kept.
 
-## Completion fixes
+## Latest pause and command fixes
+
+The microphone discards audio while transcribing, executing, replying, and waiting
+through the configured gap. The UI now shows an amber Paused state and a countdown
+(default three seconds) followed by Ready. It distinguishes preliminary subtitles,
+the final transcript, an accepted command, and the command result. Direct-listening
+readiness also updates when window focus changes.
+
+Idle silence is kept to a short pre-roll instead of consuming the 30-second command
+limit. The quiet gap is also applied when speech output fails to initialize.
+
+Typed and spoken input now share spoken-number normalization. Natural app-launch,
+weather, and world-time phrases are supported, including “please launch Chrome”
+and “what is the time now in Japan”. Chrome is found in system or per-user
+installations or through Windows App Paths; a failed launch reports a problem.
+Unsupported commands name the recognized command and explain the available routes.
+
+These changes received source review only. No automated tests, generated-audio
+checks, UI rendering, or live microphone checks were run for this update.
+The results below describe the earlier baseline, commit f0af004, and do not
+validate this follow-up.
+
+## Earlier baseline fixes
 
 - Corrected the Whisper download manifest from `vocabulary.json` to the upstream
   `vocabulary.txt`. The missing vocabulary was installed and the real model loaded.
@@ -28,7 +50,7 @@ Ollama questions. Existing user data and the earlier project changes were kept.
   microphone and keyboard controls fit at 1220 × 860 and 980 × 680.
 - Updated stale one-shot voice tests and documentation for the continuous workflow.
 
-## Validation performed
+## Earlier baseline validation
 
 On this Windows machine, using the project Python 3.12.7 environment:
 

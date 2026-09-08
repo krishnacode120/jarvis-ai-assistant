@@ -10,7 +10,11 @@ The microphone starts automatically unless disabled in Configuration. JARVIS use
 the downloaded **Alan British English neural voice**, with Windows speech as a fallback.
 
 Say **“Hey Jarvis, open Chrome”**, or say **“Hey Jarvis”**, wait for its reply, and
-then speak your command. Typing is available under **Keyboard backup**.
+then speak your command. **Wait for Ready before each new command.** JARVIS pauses
+the microphone while understanding, executing, and speaking, then shows a
+**three-second countdown** before it listens again. Audio during the pause is
+discarded. Change the gap under **Configuration → Pause between commands**
+(1–10 seconds). Typing is available under **Keyboard backup**.
 
 **Start JARVIS.cmd** creates the private Python environment and installs voice
 packages and models on first use. For another computer, install Python 3.11–3.13
@@ -37,15 +41,18 @@ missions and notes, command protocols, activity history, and configuration.
 
 Tasks, notes, reminders, alarms, focus timers, history export, and optional Ollama
 questions remain available. [Read the voice guide](docs/VOICE.md) for details and
-model sources. The current revision passes 76 automated tests, including voice
-cancellation, setup recovery, and desktop controls. The installed speech models
-also pass a generated-audio synthesis and transcription check.
+model sources. The latest pause and command-routing changes were reviewed from
+source only; tests and live microphone checks were not run for this update.
+Earlier validation results are recorded separately in [the review](docs/REVIEW.md).
 
 ## Try these commands
 
 | Command | Result |
 | --- | --- |
 | Hey JARVIS, open Chrome | Open Chrome |
+| Please launch the Chrome browser | Open Chrome using a natural phrase |
+| What is the time now in Japan | Local time and date in Japan |
+| What's the weather like in Tokyo | Weather for Tokyo |
 | Open my Documents | Open a Windows folder |
 | Search Python tutorials | Search Google |
 | Search YouTube lo-fi music | YouTube results |
@@ -132,6 +139,8 @@ limited to one running app instance. Back up its folder with JARVIS closed.
 | Voice installation fails | Use typed commands; retry Enable Voice.cmd on Python 3.11–3.13 |
 | Microphone unavailable | Check Windows permissions, input device, and saved microphone index |
 | Nothing recognized | Speak after Ready; check microphone input, boost, and model status |
+| Correct subtitles but no action | Use the final recognized caption; read the command result below. In the background, begin with Hey Jarvis |
+| Commands overlap | Wait through the Paused countdown; increase Pause between commands in Configuration |
 | An app does not open | Verify it is installed; some installations need their executable on PATH |
 | Already running | Open the existing window or double-click the JARVIS tray icon |
 | Ollama unavailable | Start your local server and verify the model name |

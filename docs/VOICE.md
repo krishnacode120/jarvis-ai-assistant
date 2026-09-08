@@ -7,7 +7,13 @@ command transcription, and spoken replies run locally afterward.
 Say **Hey Jarvis, open Chrome**, or say **Hey Jarvis**, wait for the reply and the
 Ready indication, then speak a command. **Speak now / F8** arms one command without
 the wake phrase. **Mute microphone** releases the input device; **Enable microphone**
-reconnects it. The microphone runs in the background while enabled.
+reconnects it. The microphone listens in the background while enabled, with a pause for every command.
+
+Give one command, then stop speaking. JARVIS shows **Understanding** while it
+transcribes, **Processing** while it acts, **Speaking** during its reply, and
+**Paused — ready in 3 seconds** afterward. Speak again when **Ready** appears.
+Audio during processing, replies, and the countdown is discarded instead of
+being queued. The pause still applies with spoken replies disabled.
 
 **Direct commands** in Configuration accepts speech without the wake phrase while
 JARVIS is the active window. Disable it to require Hey JARVIS. Background commands
@@ -43,7 +49,7 @@ network services. See the README for the optional AI connection and data handlin
 ## Configuration and captions
 
 Configuration provides automatic microphone startup, direct commands, speech speed,
-the pause between commands (1–10 seconds), microphone selection and refresh, input
+the pause between commands (default 3 seconds, adjustable from 1–10 seconds), microphone selection and refresh, input
 boost (50–300%), recognition profile, and subtitle visibility. Start with 100% boost;
 raise it only for quiet speech. Lower it if the dashboard reports clipping.
 
@@ -52,7 +58,10 @@ After selecting a recognition profile that is not installed, close JARVIS and ru
 reconnect an active voice worker after it stops.
 
 The caption panel stays available across all five tabs. Microphone captions update
-while speaking; reply captions follow each synthesized sentence or short segment.
+while speaking. **Preview** is the preliminary text; **Recognized** is the final
+Whisper transcript. **Command accepted** and the status-bar result distinguish
+recognized speech from a supported action. Reply captions follow each synthesized
+sentence or short segment.
 **CC Subtitles** hides or restores the panel. **Keyboard backup / Ctrl+K** opens
 text input. The keyboard is exposed automatically when the microphone fails.
 **F11** toggles fullscreen.
@@ -92,6 +101,10 @@ Downloaded models and third-party speech engines retain their own licenses and
 are not covered by the application's original license declaration.
 
 ## Verification
+
+The latest pause countdown and natural command-routing changes have not been run
+through tests or live microphone checks, at the user's request. The commands below
+are optional development instructions, not validation performed for this update.
 
 Run `.venv/Scripts/python.exe scripts/check_voice.py` after installation to test
 Alan synthesis, Vosk captions, and Whisper transcription using generated audio.

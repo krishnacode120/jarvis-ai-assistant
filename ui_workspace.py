@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import html
 import logging
+import math
 import os
 import threading
 import time
@@ -164,7 +165,6 @@ class JARVISWindow(QMainWindow):
         self.ve.settings = self.settings
         self.worker = None
         self.voice_worker = None
-        self._next_command = None
         self._closing = self._force_quit = False
         self._voice_error = ""
         self._last_speech_error = ""
@@ -515,7 +515,7 @@ class JARVISWindow(QMainWindow):
         self.model_input.setPlaceholderText("Installed model name; blank disables AI")
         form.addRow("Ollama model (optional)", self.model_input)
         voice_layout.addLayout(form)
-        voice_layout.addWidget(label("Say Hey JARVIS followed by a command, or say Hey JARVIS and wait for the reply. Speech recognition and the Alan voice run on this computer. No microphone audio is uploaded.", "muted", True))
+        voice_layout.addWidget(label("Speak one command, then wait for Ready before the next. Say Hey JARVIS first when this window is in the background. Speech recognition and the Alan voice run on this computer. No microphone audio is uploaded.", "muted", True))
         voice_layout.addWidget(label("For 'Ask …', run Ollama on this computer and enter an installed model name. Only your question is sent to that server. AI answers cannot run commands. Ollama cloud models may use a cloud service.", "muted", True))
         voice_layout.addWidget(button("Save preferences", self._save_settings, True))
         layout.addWidget(voice)
@@ -575,7 +575,7 @@ class JARVISWindow(QMainWindow):
 
     def _voice_transcript(self, text, final):
         if not self._closing and text:
-            self.subtitles.show_caption("you", text, "Heard" if final else "Listening")
+            self.subtitles.show_caption("you", text, "Recognized" if final else "Preview")
 
     def _voice_quality(self, text):
         if not self._closing:
@@ -682,6 +682,13 @@ class JARVISWindow(QMainWindow):
         if kind == "command":
             response, action = value
             self._append("JARVIS", response)
+            outcome = {
+                "unknown": "Command not supported - see the reply",
+                "invalid": "Command needs a correction - see the reply",
+                "error": "Command failed - see the reply",
+                "confirmation_required": "Waiting for confirm or cancel after Ready",
+            }.get(action, "Command handled - see the reply")
+            self.statusBar().showMessage(outcome, 15000)
             self.ve.speak(response)
             self.confirm_bar.setVisible(action == "confirmation_required")
             if action == "confirmation_required":
@@ -881,15 +888,27 @@ class JARVISWindow(QMainWindow):
             return
         self.output_voice_label.setText(self.ve.voice_name if self.settings.speak_responses else "Spoken replies off")
         self.recognition_label.setText(self.ve.recognition_name)
+        self._update_direct_listening()
+        mode, hint = self._voice_mode, self._voice_hint
         if self.ve.is_speaking:
-            self.reactor.set_mode("speaking")
-            self.status.setText("VOICE LINK / SPEAKING")
+            mode, hint = "speaking", "Microphone paused while JARVIS replies"
         elif self.worker:
-            self.reactor.set_mode("processing")
-            self.status.setText("VOICE LINK / PROCESSING")
-        else:
-            self.reactor.set_mode(self._voice_mode)
-            self.status.setText("VOICE LINK / " + self._voice_mode.upper())
+            mode, hint = "processing", "Command accepted - microphone paused while working"
+        elif self.ve.is_transcribing:
+            mode, hint = "processing", "Understanding one command - microphone paused"
+        elif self.voice_worker is not None and self.ve.pause_remaining > 0:
+            seconds = math.ceil(self.ve.pause_remaining)
+            mode, hint = "paused", f"Paused - ready in {seconds} seconds"
+        elif mode in ("listening", "standby"):
+            hint = self._voice_hint
+        self.reactor.set_mode(mode)
+        self.status.setText("VOICE LINK / " + mode.upper())
+        self.live_hint.setText(hint)
+        if mode in ("speaking", "processing", "paused"):
+            self.subtitles.set_status("you", "Paused")
+            self._voice_level(0)
+        elif mode in ("listening", "standby"):
+            self.subtitles.set_status("you", "Ready")
         self.clock_label.setText(dt.datetime.now().strftime("%H:%M:%S\n%d %b %Y"))
         try:
             stats = self.sm.get_stats()
@@ -1047,7 +1066,8 @@ class JARVISWindow(QMainWindow):
         if self.worker is not None:
             return
         self.heard_label.setText(command)
-        self.subtitles.set_status("you", "Command received")
+        self.subtitles.set_status("you", "Command accepted")
+        self.statusBar().showMessage("Command accepted - working", 15000)
         self._submit(command)
 
     def _voice_state(self, mode, hint):
@@ -1056,11 +1076,11 @@ class JARVISWindow(QMainWindow):
         if mode in ("standby", "listening") and getattr(self, "_greet_on_ready", False):
             self._greet_on_ready = False
             self._greeted = True
-            self.ve.speak("Systems online. Say Hey Jarvis whenever you need me.")
+            self.ve.speak("Systems online. Wait for Ready, then speak one command.")
         self._voice_mode, self._voice_hint = mode, hint
         self.subtitles.set_status("you", "Say Hey Jarvis" if mode == "standby" else mode)
         self.live_hint.setText(hint)
-        if not self.ve.is_speaking and self.worker is None:
+        if not self.ve.is_speaking and self.worker is None and not self.ve.pause_remaining:
             self.reactor.set_mode(mode)
             self.status.setText("VOICE LINK / " + mode.upper())
 
