@@ -1,6 +1,9 @@
 # JARVIS voice guide
 
-Open **Start JARVIS.cmd**. The first run installs core and voice packages and
+Press **Alt+J** after creating the desktop shortcut, or open **Start JARVIS.cmd**.
+The desktop hotkey also restores the existing window without starting a second
+microphone. Refresh the shortcut in **Configuration → Desktop shortcut** to add
+the key combination to an older installation. The first run installs core and voice packages and
 speech models. Subsequent runs reuse them. Downloads require internet; recognition,
 command transcription, and spoken replies run locally afterward.
 
@@ -31,7 +34,11 @@ confirmation. Confirmations expire after 30 seconds.
 Vosk produces live microphone captions and detects the end of each utterance.
 A local CPU Whisper model transcribes the final audio and supplies the text used
 for command processing and wake-phrase matching. Indian English is the default
-Vosk profile; the final Whisper model recognizes English.
+Vosk profile; the final Whisper model recognizes English. Decoding uses no fixed
+app-name hint, has a bounded output length, and rejects repetitive, low-confidence,
+or implausibly long transcripts before command handling. Unsupported commands get
+one short reply rather than having the entire transcript spoken back. Wake matching
+also accepts punctuation such as “Hey, Jarvis”.
 
 Piper synthesizes the downloaded **Alan British English** voice. Windows speech
 is used if it cannot load, and the dashboard identifies the active voice.
@@ -105,7 +112,7 @@ are not covered by the application's original license declaration.
 
 ## Verification
 
-The latest pause countdown and natural command-routing changes have not been run
+The latest repetition filter, Alt+J, pause, and command-routing changes have not been run
 through tests or live microphone checks, at the user's request. The commands below
 are optional development instructions, not validation performed for this update.
 

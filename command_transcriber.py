@@ -1,7 +1,20 @@
 """Final command transcription with a local, CPU-only Whisper model."""
 import io
 import os
+import re
 import wave
+
+
+def repetitive_transcript(text):
+    """Reject decoder loops, including repeated words separated by punctuation."""
+    words = re.findall(r"[a-z0-9']+", text.casefold())
+    for size in range(1, 5):
+        for start in range(len(words) - size * 4 + 1):
+            phrase = words[start:start + size]
+            if all(words[start + repeat * size:start + (repeat + 1) * size] == phrase
+                   for repeat in range(1, 4)):
+                return True
+    return False
 
 
 class CommandTranscriber:
@@ -30,8 +43,20 @@ class CommandTranscriber:
             recording, language="en", beam_size=5, best_of=1, temperature=0.0,
             condition_on_previous_text=False, vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 300},
-            hotwords="Jarvis, Chrome, Notepad, YouTube, GitHub, Tokyo, Japan",
+            # A fixed app-name prompt can be hallucinated on short/noisy audio.
+            # Bound decoding so a failed utterance cannot produce a long loop.
+            max_new_tokens=128, repetition_penalty=1.1,
         )
-        # VAD and confidence filtering avoid turning silence into an action.
-        return " ".join(segment.text.strip() for segment in segments
-                        if segment.no_speech_prob < 0.6 and segment.avg_logprob > -1.0).strip()
+        parts = []
+        for segment in segments:
+            if (segment.no_speech_prob >= 0.6 or segment.avg_logprob <= -1.0
+                    or segment.compression_ratio > 2.4):
+                # Do not execute a fragment when any segment is unreliable.
+                return ""
+            parts.append(segment.text.strip())
+        text = " ".join(parts).strip()
+        duration = len(pcm) / (sample_rate * 2)
+        word_count = len(re.findall(r"\b\w+\b", text))
+        if repetitive_transcript(text) or word_count > max(12, int(duration * 5)):
+            return ""
+        return text

@@ -254,8 +254,7 @@ class CommandProcessor:
         m = match(r"(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+(?:app|application|browser))?")
         if m:
             return self.action("open_application", m[1])
-        return Action("unknown", lambda: f"I heard '{text}', but I don't have that command. Browse the Protocols tab, "
-                      "use 'search …' for a web search, or 'ask …' with a configured AI model.")
+        return Action("unknown", lambda: "That command is not supported. Please choose an example in Protocols.")
 
     @staticmethod
     def _time_at(place):

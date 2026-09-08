@@ -1,7 +1,7 @@
 """Shared command cleanup; dictated content keeps its spelling and punctuation."""
 import re
 
-WAKE = re.compile(r"^(?:(?:hey|hello|hi|okay|ok)\s+)?(?:jarvis|jar viss|jar vice)\b[\s,:.!?]*", re.I)
+WAKE = re.compile(r"^(?:(?:hey|hello|hi|okay|ok)[\s,.:!?]+)?(?:jarvis|jar viss|jar vice)\b[\s,:.!?]*", re.I)
 POLITE = re.compile(r"^(?:please\s+|(?:can|could|would|will) you (?:please )?|i (?:want|need) you to )", re.I)
 PAYLOAD = re.compile(
     r"^(?:take a note|note down|remember that|write a note|jot this down|write in notes|"

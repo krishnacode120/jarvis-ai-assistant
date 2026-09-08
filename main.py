@@ -69,6 +69,7 @@ def main(argv=None):
     from PyQt5.QtCore import QLockFile, QTimer
     from PyQt5.QtWidgets import QApplication, QMessageBox
     from ui_workspace import JARVISWindow
+    from window_activation import activate_existing, publish_window, forget_window
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("JARVIS")
@@ -80,6 +81,8 @@ def main(argv=None):
         lock = QLockFile(str(store.directory / "instance.lock"))
         lock.setStaleLockTime(0)
         if not args.smoke_test and not lock.tryLock(100):
+            if activate_existing(store.directory):
+                return 0
             QMessageBox.information(None, "JARVIS is already running",
                                     "JARVIS is already open. Check its window or the JARVIS icon in the system tray.")
             return 0
@@ -87,6 +90,9 @@ def main(argv=None):
         window = JARVISWindow(voice, CommandProcessor(store), SystemMonitor(),
                               enable_voice=not (args.no_voice or args.smoke_test))
         window.show()
+        if not args.smoke_test:
+            publish_window(store.directory, window.winId())
+            app.aboutToQuit.connect(lambda: forget_window(store.directory))
         if args.smoke_test:
             def capture():
                 target = Path(args.smoke_test).resolve()

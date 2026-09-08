@@ -50,6 +50,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.text and (args.voice or args.repair):
         parser.error("--text cannot be combined with --voice or --repair")
+    if not (args.setup_only or args.voice or args.repair or args.diagnose):
+        from app_state import data_directory
+        from window_activation import activate_existing
+        if activate_existing(data_directory()):
+            return 0
     if not (3, 11) <= sys.version_info[:2] < (3, 14):
         print("Please install Python 3.11, 3.12, or 3.13 from python.org, then run Start JARVIS.cmd again.")
         return 1

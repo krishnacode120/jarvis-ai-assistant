@@ -5,7 +5,10 @@ recognition, a downloaded neural voice, and a reactor-style interface.
 
 ## Turn it on and speak
 
-Double-click **JARVIS Desktop Assistant** on your desktop or **Start JARVIS.cmd**.
+Press **Alt+J** after creating the desktop shortcut, or double-click
+**JARVIS Desktop Assistant** / **Start JARVIS.cmd**. Alt+J starts JARVIS when closed
+and restores its existing window when it is open or minimized. Create or refresh
+the shortcut under **Configuration → Desktop shortcut**.
 The desktop shortcut runs the setup launcher first, installing any missing model
 files before opening the app. The microphone starts automatically unless disabled
 in Configuration. JARVIS uses
@@ -85,6 +88,7 @@ Earlier validation results are recorded separately in [the review](docs/REVIEW.m
 | Send email to user@example.com subject Hi body Hello | Open Gmail compose |
 | Goodbye | Exit JARVIS |
 
+The **Alt+J** desktop hotkey works from other applications through Windows Explorer.
 **Ctrl+K** opens the keyboard backup. **F8** arms voice input without a wake phrase.
 These shortcuts work while JARVIS is focused; Hey JARVIS works while the app is running
 in the background too.
@@ -143,6 +147,7 @@ limited to one running app instance. Back up its folder with JARVIS closed.
 | Nothing recognized | Speak after Ready; check microphone input, boost, and model status |
 | Correct subtitles but no action | Use the final recognized caption; read the command result below. In the background, begin with Hey Jarvis |
 | Commands overlap | Wait through the Paused countdown; increase Pause between commands in Configuration |
+| Recognition produces repeated words | Repetitive or implausibly long transcripts are discarded; repeat a short command after Ready |
 | An app does not open | Verify it is installed; some installations need their executable on PATH |
 | Already running | Open the existing window or double-click the JARVIS tray icon |
 | Ollama unavailable | Start your local server and verify the model name |
@@ -180,7 +185,7 @@ the desktop target; automation is Windows-specific.
 | reactor_ui.py | Animated reactor and microphone activity |
 | ai_client.py | Optional AI questions |
 | system_monitor.py | Nonblocking system metrics |
-| shortcuts.py / scripts/ | Windows launchers and shortcuts |
+| shortcuts.py / scripts/ / window_activation.py | Windows launchers, Alt+J, and existing-window activation |
 
 See [the review](docs/REVIEW.md) for fixed issues and validation scope. CI is
 configured for Python 3.11–3.13 on Windows. Hardware and external services require

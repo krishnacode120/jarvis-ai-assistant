@@ -520,7 +520,7 @@ class JARVISWindow(QMainWindow):
         voice_layout.addWidget(button("Save preferences", self._save_settings, True))
         layout.addWidget(voice)
         startup, startup_layout = card("One click to get going")
-        startup_layout.addWidget(label("Start JARVIS.cmd sets up the app. Close JARVIS and use Repair JARVIS.cmd to repair it. Create a shortcut for faster access.", "muted", True))
+        startup_layout.addWidget(label("Alt+J opens JARVIS or shows its existing window after creating the desktop shortcut. Start JARVIS.cmd sets up the app. Close JARVIS and use Repair JARVIS.cmd to repair it.", "muted", True))
         row = QHBoxLayout()
         row.addWidget(button("Desktop shortcut", lambda: self._shortcut("desktop")))
         row.addWidget(button("Enable at sign-in", lambda: self._shortcut("startup")))
@@ -958,6 +958,16 @@ class JARVISWindow(QMainWindow):
         self.tray.activated.connect(lambda reason: self._show_window() if reason == QSystemTrayIcon.DoubleClick else None)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
+
+    def nativeEvent(self, event_type, message):
+        if os.name == "nt":
+            from ctypes import wintypes
+            from window_activation import ACTIVATE_MESSAGE
+            native = wintypes.MSG.from_address(int(message))
+            if native.message == ACTIVATE_MESSAGE:
+                self._show_window()
+                return True, 0
+        return super().nativeEvent(event_type, message)
 
     def _show_window(self):
         self.showNormal()

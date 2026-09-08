@@ -18,9 +18,12 @@ $shellObject = New-Object -ComObject WScript.Shell
 $shortcut = $shellObject.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $launcherPath
 $shortcut.Arguments = ''
+# Explorer owns this hotkey, so it also works when JARVIS is closed.
+$shortcut.Hotkey = if ($Kind -eq 'desktop') { 'ALT+J' } else { '' }
 $shortcut.WorkingDirectory = $projectRoot
 $shortcut.Description = 'Set up missing voice files and open JARVIS desktop assistant'
 $iconPath = Join-Path $projectRoot 'assets\jarvis.ico'
 if (Test-Path -LiteralPath $iconPath) { $shortcut.IconLocation = $iconPath }
 $shortcut.Save()
 Write-Output "Shortcut saved: $shortcutPath"
+if ($Kind -eq 'desktop') { Write-Output 'Alt+J opens or shows JARVIS.' }

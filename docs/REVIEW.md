@@ -5,6 +5,24 @@ speech, captions, typed commands, a five-page workspace, persistent tasks and
 notes, timers and reminders, desktop automation, command history, and optional
 Ollama questions. Existing user data and the earlier project changes were kept.
 
+## Repeated speech and Alt+J
+
+The repetition report was traced to long repeated-word recognition output being
+included verbatim in an unsupported-command reply. Final transcription now drops
+decoder loops, high-compression segments, low-confidence segments, and text that is
+implausibly long for the captured audio. The fixed app-name hint was removed and
+generation is capped at 128 new tokens. Unsupported-command replies are short and
+do not read the transcript back. Wake matching accepts a comma after “Hey”.
+
+The desktop shortcut now assigns Alt+J through Windows Explorer. A normal launch
+first checks for an existing window belonging to this data profile. It validates
+the stored window handle against its process, grants foreground permission, and
+posts a show request handled by Qt. A running app is restored without loading a
+second speech runtime; a closed app starts through the setup launcher.
+
+This update received source review and shortcut-property inspection only.
+No automated tests, simulated hotkey presses, or speech tests were run.
+
 ## Missing-model startup recovery
 
 The desktop shortcut previously launched main.py directly and skipped the setup
@@ -33,7 +51,7 @@ Typed and spoken input now share spoken-number normalization. Natural app-launch
 weather, and world-time phrases are supported, including “please launch Chrome”
 and “what is the time now in Japan”. Chrome is found in system or per-user
 installations or through Windows App Paths; a failed launch reports a problem.
-Unsupported commands name the recognized command and explain the available routes.
+Unsupported commands report failure separately from the recognized transcript.
 
 These changes received source review only. No automated tests, generated-audio
 checks, UI rendering, or live microphone checks were run for this update.
