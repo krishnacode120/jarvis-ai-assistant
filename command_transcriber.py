@@ -1,8 +1,6 @@
-"""Final command transcription with a local, CPU-only Whisper model."""
-import io
+"""Final English command transcription with local multilingual Whisper."""
 import os
 import re
-import wave
 
 
 def repetitive_transcript(text):
@@ -29,9 +27,14 @@ class CommandTranscriber:
             local_files_only=True,
         )
 
-    def transcribe(self, pcm, sample_rate):
+    def transcribe(self, pcm, sample_rate, vocabulary="", preview=""):
         if not pcm:
             return ""
+        import io
+        import wave
+        import numpy as np
+        from faster_whisper.audio import decode_audio
+
         recording = io.BytesIO()
         with wave.open(recording, "wb") as output:
             output.setnchannels(1)
@@ -39,19 +42,35 @@ class CommandTranscriber:
             output.setframerate(sample_rate)
             output.writeframes(pcm)
         recording.seek(0)
+        audio = decode_audio(recording, sampling_rate=16000)
+        if not audio.size:
+            return ""
+        # Remove DC offset, then gently lift quiet speech with peak headroom.
+        # A bounded gain cannot fix clipping or replace a better microphone.
+        audio = audio - np.mean(audio)
+        peak = float(np.max(np.abs(audio)))
+        if peak < 0.001:
+            return ""
+        width = 320
+        frames = audio[:audio.size // width * width].reshape(-1, width)
+        rms = float(np.percentile(np.sqrt(np.mean(frames * frames, axis=1)), 90)) if frames.size else peak
+        gain = min(3.0, 0.08 / max(rms, 0.001), 0.95 / peak)
+        audio = np.asarray(audio * gain, dtype=np.float32)
+        # Hints are limited to saved names and media utterances. They never
+        # contain generic command lists or determine an action on their own.
+        names = [name.strip()[:50] for name in vocabulary.split(",") if name.strip()][:8]
+        hints = ", ".join(names) if re.search(r"\b(play|song|music|youtube|listen)\b", preview, re.I) else None
         segments, _ = self.model.transcribe(
-            recording, language="en", beam_size=5, best_of=1, temperature=0.0,
+            audio, language="en", beam_size=5, best_of=1, temperature=0.0,
             condition_on_previous_text=False, vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 300},
-            # A fixed app-name prompt can be hallucinated on short/noisy audio.
-            # Bound decoding so a failed utterance cannot produce a long loop.
-            max_new_tokens=128, repetition_penalty=1.1,
+            vad_parameters={"threshold": 0.4, "min_speech_duration_ms": 100,
+                            "min_silence_duration_ms": 1000, "speech_pad_ms": 400},
+            hotwords=hints or None, max_new_tokens=128, repetition_penalty=1.1,
         )
         parts = []
         for segment in segments:
-            if (segment.no_speech_prob >= 0.6 or segment.avg_logprob <= -1.0
-                    or segment.compression_ratio > 2.4):
-                # Do not execute a fragment when any segment is unreliable.
+            if (segment.avg_logprob <= -1.0 or segment.compression_ratio > 2.4
+                    or (segment.no_speech_prob >= 0.8 and segment.avg_logprob < -0.4)):
                 return ""
             parts.append(segment.text.strip())
         text = " ".join(parts).strip()

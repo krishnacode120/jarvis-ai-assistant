@@ -26,17 +26,33 @@ Recognition is not speaker identification: another person's voice or audio sourc
 can say the wake phrase.
 
 **Stop reply** stops speech. **Escape** also disarms the next command and cancels
-an outstanding confirmation. Say **confirm** or **cancel** for actions that request
-confirmation. Confirmations expire after 30 seconds.
+an outstanding confirmation or song-name question. Say **yes**, **yes, confirm**,
+**no**, or **no, cancel** for actions that request confirmation. Closing the current
+tab also requires an answer. The question names the remembered window when available.
+Its 10-second reply window starts after speech and a 0.6-second echo pause, and an
+answer executes immediately after recognition. Silence cancels the action. A reply
+captured within that window remains valid while being transcribed; there is no
+30-second wait before execution. Ordinary commands keep the configured pause.
 
 ## Recognition and replies
 
 Vosk produces live microphone captions and detects the end of each utterance.
 A local CPU Whisper model transcribes the final audio and supplies the text used
 for command processing and wake-phrase matching. Indian English is the default
-Vosk profile; the final Whisper model recognizes English. Decoding uses no fixed
-app-name hint, has a bounded output length, and rejects repetitive, low-confidence,
-or implausibly long transcripts before command handling. Unsupported commands get
+Vosk profile; the final model is multilingual Whisper small, instructed to transcribe
+English commands. It replaces the English-only small.en model. This provides a
+multilingual vocabulary without loading a larger model, but accuracy still depends
+on the speaker and microphone. Full Tamil/Hindi command grammar is not provided.
+
+Capture keeps audio for an extra 0.45 seconds after a candidate endpoint, and resumes
+the same recording if speech continues. Confirmation answers use a shorter 0.15-second
+grace period. Audio is resampled to 16 kHz and quiet speech receives bounded gain
+with peak headroom. The final voice-activity filter retains pauses and word edges.
+
+Decoding uses no fixed app-name prompt. It has a bounded output length and rejects
+repetitive, low-confidence, or implausibly long transcripts before command handling.
+Saved name hints are supplied only for detected music requests or a song-name reply.
+Clear short yes/no answers can use Vosk word confidence without running Whisper. Unsupported commands get
 one short reply rather than having the entire transcript spoken back. Wake matching
 also accepts punctuation such as “Hey, Jarvis”.
 
@@ -57,8 +73,12 @@ network services. See the README for the optional AI connection and data handlin
 
 Configuration provides automatic microphone startup, direct commands, speech speed,
 the pause between commands (default 3 seconds, adjustable from 1–10 seconds), microphone selection and refresh, input
-boost (50–300%), recognition profile, and subtitle visibility. Start with 100% boost;
+boost (50–300%), live preview profile, saved name hints, and subtitle visibility. Start with 100% boost;
 raise it only for quiet speech. Lower it if the dashboard reports clipping.
+
+Use **Names to recognize** for song and artist spellings such as Pavalamalli.
+Separate up to eight names with commas (300 characters total, 50 per name). Save
+preferences to apply them. Hints are not guarantees or a replacement for clear audio.
 
 The desktop shortcut runs **Start JARVIS.cmd** so missing packages and models are
 installed before the app opens. If a selected speech profile or the command model
@@ -69,12 +89,29 @@ voice worker after it stops.
 
 The caption panel stays available across all five tabs. Microphone captions update
 while speaking. **Preview** is the preliminary text; **Recognized** is the final
-Whisper transcript. **Command accepted** and the status-bar result distinguish
+recognition transcript (Whisper, or a confident short confirmation). **Command accepted** and the status-bar result distinguish
 recognized speech from a supported action. Reply captions follow each synthesized
 sentence or short segment.
 **CC Subtitles** hides or restores the panel. **Keyboard backup / Ctrl+K** opens
 text input. The keyboard is exposed automatically when the microphone fails.
 **F11** toggles fullscreen.
+
+## Natural requests and music
+
+- **Play Pavalamalli on YouTube** or **Play the song called Pavalamalli**.
+- **I want to listen to Pavalamalli** or **Open YouTube and play Pavalamalli**.
+- **Play a song**, wait for the question and Ready, then **Pavalamalli**.
+- **Search for Pavalamalli on YouTube** for results without selecting a video.
+- **Could you open Chrome for me?**
+- **Close the current tab**, then **Yes, confirm** or **No, cancel**.
+- **Refresh this page**, **Bring back the last tab**, or **Turn the volume down**.
+
+A song-name question stays open for 20 seconds after the reply finishes. Another
+supported command replaces the question. Media lookup uses
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) for public search metadata only. It opens
+a YouTube watch URL; it does not download music or video. YouTube availability,
+consent/sign-in pages, and browser autoplay policy can affect playback. Failed lookup
+falls back to a search page. Microphone audio is never sent to YouTube.
 
 ## Everyday voice commands
 
@@ -107,8 +144,9 @@ inspect `jarvis.log` and check the
   `vosk-model-small-en-in-0.4`, enhanced English `vosk-model-en-us-0.22-lgraph`,
   and lightweight English `vosk-model-small-en-us-0.15`. Only the selected profile
   is required; there is no separate wake model download.
-- [Systran faster-whisper-small.en](https://huggingface.co/Systran/faster-whisper-small.en/tree/main):
-  the final English transcription model. Its required files include `vocabulary.txt`.
+- [Systran faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120):
+  the multilingual model used for final English command transcription. The download
+  is pinned to that revision and uses a separate folder, preserving the old model. Its required files include `vocabulary.txt`.
 - [Alan voice and model card](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_GB/alan/medium):
   `en_GB-alan-medium`; its model card is downloaded alongside the voice.
 - [Piper runtime](https://github.com/OHF-Voice/piper1-gpl) and
@@ -119,7 +157,7 @@ are not covered by the application's original license declaration.
 
 ## Verification
 
-The latest productivity, performance, repetition, and shortcut changes have not been run
+The latest natural speech, YouTube playback, confirmation, and recognition changes have not been run
 through tests or live microphone checks, at the user's request. The commands below
 are optional development instructions, not validation performed for this update.
 

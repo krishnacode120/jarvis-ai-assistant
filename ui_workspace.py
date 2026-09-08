@@ -23,8 +23,12 @@ from PyQt5.QtWidgets import (
     QLayout, QSizePolicy, QShortcut, QSpinBox, QTabBar, QStackedWidget, QSystemTrayIcon, QTableWidget,
     QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget,
 )
-from command_catalog import COMMANDS, EXACT
+from command_catalog import COMMANDS
 from command_text import prepare_command
+from spoken_commands import normalize_spoken_command
+from conversation import answer, CONFIRM_SECONDS
+from command_processor import CONFIRM
+from window_target import foreground
 import re
 from voice_engine import VoiceUnavailable
 from handsfree import VoiceWorker, SpeechSignals
@@ -174,6 +178,7 @@ class JARVISWindow(QMainWindow):
         self._history_dirty = self._productivity_dirty = True
         self._next_stats_refresh = self._next_reminder_poll = 0.0
         self._upcoming_reminder = None
+        self._last_external_window = None
         self.setWindowTitle("J.A.R.V.I.S — Voice Command Centre")
         self.setWindowIcon(app_icon())
         self.setMinimumSize(940, 650)
@@ -358,10 +363,10 @@ class JARVISWindow(QMainWindow):
         self.confirm_bar = QWidget()
         confirm_layout = QVBoxLayout(self.confirm_bar)
         confirm_layout.setContentsMargins(0, 0, 0, 0)
-        confirm_layout.addWidget(label('Say "confirm" or "cancel".', "eyebrow", True))
+        confirm_layout.addWidget(label('Say "yes" or "no".', "eyebrow", True))
         confirm_buttons = QHBoxLayout()
-        confirm_buttons.addWidget(button("CONFIRM", lambda: self._submit("confirm")))
-        confirm_buttons.addWidget(button("CANCEL", lambda: self._submit("cancel")))
+        confirm_buttons.addWidget(button("YES / CONFIRM", lambda: self._submit("yes")))
+        confirm_buttons.addWidget(button("NO / CANCEL", lambda: self._submit("no")))
         confirm_layout.addLayout(confirm_buttons)
         log_layout.addWidget(self.confirm_bar)
         self.confirm_bar.hide()
@@ -506,7 +511,12 @@ class JARVISWindow(QMainWindow):
         for key, (name, _) in RECOGNITION_PROFILES.items():
             self.profile_combo.addItem(name, key)
         self.profile_combo.setCurrentIndex(max(0, self.profile_combo.findData(self.settings.recognition_profile)))
-        form.addRow("Speech accent / model", self.profile_combo)
+        form.addRow("Live preview accent", self.profile_combo)
+        self.vocabulary_input = QLineEdit(self.settings.speech_vocabulary)
+        self.vocabulary_input.setMaxLength(300)
+        self.vocabulary_input.setPlaceholderText("Song or artist names, separated by commas")
+        form.addRow("Names to recognize", self.vocabulary_input)
+        form.addRow("", label("Up to eight names help with music requests. Full commands use local multilingual Whisper.", "muted", True))
         self.subtitle_check = QCheckBox("Show live speech and JARVIS reply subtitles")
         self.subtitle_check.setChecked(self.settings.subtitles_enabled)
         form.addRow("Subtitles", self.subtitle_check)
@@ -631,15 +641,23 @@ class JARVISWindow(QMainWindow):
             self.command_input.clear()
             self._submit(text)
 
-    def _submit(self, text):
+    def _submit(self, text, received_at=None):
         if self.worker is not None or self._closing:
             return
         self.ve.disarm()
         self.nav.setCurrentIndex(0)
         self._append("YOU", text)
         self.confirm_bar.hide()
-        key = prepare_command(text).casefold().strip().rstrip("?!.")
-        action_name = self.cp.pending[0].name if key == "confirm" and self.cp.pending else EXACT.get(key, "")
+        prepared = normalize_spoken_command(prepare_command(text))
+        key = prepared.casefold().strip().rstrip("?!.")
+        is_confirmation = answer(prepared) is True and self.cp.pending is not None
+        target = foreground() or self._last_external_window
+        self.cp.window_target = target
+        try:
+            action_name = self.cp.pending[0].name if is_confirmation else self.cp.resolve(prepared, key).name
+        except (ValueError, OverflowError):
+            action_name = ""
+        received_at = time.monotonic() if received_at is None else received_at
         focus_actions = {
             "minimize_window", "maximize_window", "close_window", "switch_window", "show_desktop",
             "snap_window_left", "snap_window_right", "zoom_in", "zoom_out", "zoom_reset",
@@ -649,7 +667,7 @@ class JARVISWindow(QMainWindow):
             "find_in_page", "go_back", "go_forward",
         }
         transfer_focus = action_name in focus_actions or key.startswith("type ")
-        if action_name == "close_window" and key != "confirm":
+        if action_name in CONFIRM and not is_confirmation:
             transfer_focus = False
         if transfer_focus:
             self.showMinimized()
@@ -657,7 +675,7 @@ class JARVISWindow(QMainWindow):
         def execute(cancel):
             if transfer_focus and cancel.wait(0.3):
                 return ("notice", "Action cancelled before it started.")
-            return ("command", self.cp.process(text))
+            return ("command", self.cp.process(text, received_at=received_at))
         self._start_work(execute, "WORKING…")
 
     def _start_work(self, callback, status):
@@ -691,7 +709,7 @@ class JARVISWindow(QMainWindow):
     def _cancel(self):
         self.ve.stop_speech()
         self.ve.disarm()
-        if self.worker is None and self.cp.pending:
+        if self.worker is None and (self.cp.pending or self.cp.media_followup):
             self._submit("cancel")
         else:
             self.heard_label.setText('Standing by for "Hey JARVIS".')
@@ -707,13 +725,17 @@ class JARVISWindow(QMainWindow):
                 "unknown": "Command not supported - see the reply",
                 "invalid": "Command needs a correction - see the reply",
                 "error": "Command failed - see the reply",
-                "confirmation_required": "Waiting for confirm or cancel after Ready",
+                "confirmation_required": "Say yes or no after Ready",
+                "media_question": "Say the song or video name after Ready",
             }.get(action, "Command handled - see the reply")
             self.statusBar().showMessage(outcome, 15000)
             self.ve.speak(response)
             self.confirm_bar.setVisible(action == "confirmation_required")
-            if action == "confirmation_required":
-                self.ve.arm_command(seconds=30)
+            if action in {"confirmation_required", "media_question"}:
+                self.cp.defer_reply_window()
+                self.ve.arm_command(
+                    seconds=CONFIRM_SECONDS if action == "confirmation_required" else 20,
+                    confirmation=action == "confirmation_required", media=action == "media_question")
             if action in {
                 "take_note", "add_task", "complete_task", "set_timer", "set_named_timer",
                 "set_reminder", "set_alarm", "focus", "cancel_reminder", "cancel_timer", "snooze_reminder",
@@ -916,6 +938,7 @@ class JARVISWindow(QMainWindow):
             command_gap_seconds=self.gap_spin.value(),
             language="en-IN" if self.profile_combo.currentData() == "en-in" else "en-US",
             recognition_profile=self.profile_combo.currentData(),
+            speech_vocabulary=self.vocabulary_input.text().strip(),
             subtitles_enabled=self.subtitle_check.isChecked(),
             microphone_gain=self.gain_spin.value(),
             microphone_index=self.mic_combo.currentData(),
@@ -965,6 +988,9 @@ class JARVISWindow(QMainWindow):
         self.output_voice_label.setText(self.ve.voice_name if self.settings.speak_responses else "Spoken replies off")
         self.recognition_label.setText(self.ve.recognition_name)
         self._update_direct_listening()
+        target = foreground()
+        if target:
+            self._last_external_window = target
         mode, hint = self._voice_mode, self._voice_hint
         if self.ve.is_speaking:
             mode, hint = "speaking", "Microphone paused while JARVIS replies"
@@ -1023,11 +1049,18 @@ class JARVISWindow(QMainWindow):
                 self.next_reminder.setText(f"UP NEXT · {minutes}m {seconds:02d}s\n#{reminder['id']} · {reminder['label']}")
             else:
                 self.next_reminder.setText("No reminders queued.\nMake room for a little focus.")
-            if self.cp.pending and not self.worker and time.monotonic() > self.cp.pending[1]:
-                self.cp.pending = None
-                self.confirm_bar.hide()
-                self.ve.disarm()
-                self._append("JARVIS", "Confirmation expired. Repeat the command if needed.")
+            if not self.worker and not self.ve.is_busy and not self.ve.is_speaking and self.ve.pause_remaining <= 0:
+                self.cp.start_reply_window()
+                if not self.ve.is_capturing and not self.ve.is_transcribing:
+                    if self.cp.pending and self.cp.pending[1] is not None and time.monotonic() > self.cp.pending[1]:
+                        self.cp.pending = None
+                        self.confirm_bar.hide()
+                        self.ve.disarm()
+                        self.statusBar().showMessage("No answer received. Action cancelled.", 10000)
+                    if (self.cp.media_followup and self.cp.media_followup[1] is not None
+                            and time.monotonic() > self.cp.media_followup[1]):
+                        self.cp.media_followup = None
+                        self.ve.disarm()
             if self.ve.last_error and self.ve.last_error != self._last_speech_error:
                 self._notice(self.ve.last_error)
             self._last_speech_error = self.ve.last_error
@@ -1154,7 +1187,7 @@ class JARVISWindow(QMainWindow):
         self.listen_button.setEnabled(False)
         self.live_hint.setText("Disconnecting microphone…")
 
-    def _voice_command(self, command, generation=None):
+    def _voice_command(self, command, generation=None, received_at=None):
         if (self._closing or self.voice_worker is None or self.voice_worker.stopped.is_set()
                 or (generation is not None and generation != self.ve.listen_generation)):
             if self.worker is None:
@@ -1165,7 +1198,7 @@ class JARVISWindow(QMainWindow):
         self.heard_label.setText(command)
         self.subtitles.set_status("you", "Command accepted")
         self.statusBar().showMessage("Command accepted - working", 15000)
-        self._submit(command)
+        self._submit(command, received_at=received_at)
 
     def _voice_state(self, mode, hint):
         if self._closing or (self.voice_worker is not None and self.voice_worker.stopped.is_set()):

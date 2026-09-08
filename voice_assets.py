@@ -58,11 +58,12 @@ def voice_ready():
 
 
 COMMAND_MODEL_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
-COMMAND_MODEL_URL = "https://huggingface.co/Systran/faster-whisper-small.en/resolve/main/"
+COMMAND_MODEL_REVISION = "536b0662742c02347bc0e980a01041f333bce120"
+COMMAND_MODEL_URL = f"https://huggingface.co/Systran/faster-whisper-small/resolve/{COMMAND_MODEL_REVISION}/"
 
 
 def command_model_path():
-    return model_directory() / "faster-whisper-small.en"
+    return model_directory() / "faster-whisper-small"
 
 
 def command_model_ready():

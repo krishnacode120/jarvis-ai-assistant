@@ -11,7 +11,7 @@ class SpeechSignals(QObject):
 
 
 class VoiceWorker(QThread):
-    command = pyqtSignal(str, int)
+    command = pyqtSignal(str, int, float)
     state = pyqtSignal(str, str)
     partial = pyqtSignal(str)
     level = pyqtSignal(float)
@@ -27,7 +27,7 @@ class VoiceWorker(QThread):
     def run(self):
         try:
             self.voice.listen_forever(self.stopped,
-                                      lambda text: self.command.emit(text, self.voice.listen_generation), self.state.emit,
+                                      lambda text: self.command.emit(text, self.voice.listen_generation, self.voice.command_started_at), self.state.emit,
                                       self.partial.emit, self.level.emit, self.transcript.emit, self.quality.emit)
         except VoiceUnavailable as exc:
             self.problem.emit(str(exc))

@@ -163,7 +163,9 @@ def maximize_window() -> str:
     pyautogui.hotkey("win", "up")
     return "Window maximized."
 
-def close_window() -> str:
+def close_window(target=None) -> str:
+    from window_target import activate
+    activate(target)
     pyautogui.hotkey("alt", "f4")
     return "Window closed."
 
@@ -219,8 +221,8 @@ def mute_volume() -> str:
     return "Volume muted."
 
 def play_on_youtube(query: str) -> str:
-    search_youtube(query)
-    return f"Opening YouTube results for {query}. Choose a video to play."
+    from youtube_player import play
+    return play(query)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -911,7 +913,9 @@ def new_tab() -> str:
     pyautogui.hotkey("ctrl", "t")
     return "Opened a new tab."
 
-def close_tab() -> str:
+def close_tab(target=None) -> str:
+    from window_target import activate
+    activate(target)
     pyautogui.hotkey("ctrl", "w")
     return "Closed the current tab."
 

@@ -8,3 +8,6 @@ Pillow>=10.4,<13
 
 # IANA time zones on Windows for world-clock commands.
 tzdata>=2025.2
+
+# Search metadata only; videos play in the browser without media downloads.
+yt-dlp>=2025.1.15,<2027

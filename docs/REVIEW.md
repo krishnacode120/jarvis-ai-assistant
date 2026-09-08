@@ -5,6 +5,32 @@ speech, captions, typed commands, a five-page workspace, persistent tasks and
 notes, timers and reminders, desktop automation, command history, and optional
 Ollama questions. Existing user data and the earlier project changes were kept.
 
+## Natural speech and confirmation repair
+
+The reported failures involve both transcription and action routing. The previous
+YouTube play action opened results but never selected a video; confirmations only
+accepted confirm/cancel, and close-tab did not require confirmation.
+
+This update installs pinned multilingual Whisper small, adds bounded audio
+normalization, preserves audio briefly beyond candidate endpoints, and supplies
+limited user name hints for music requests. Ordinary pause/echo suppression and
+repetitive-transcript rejection remain. A confident short yes/no may skip Whisper.
+
+Natural media and browser phrasing routes to explicit supported actions. Song-name
+questions accept a bare title. YouTube metadata search opens the first video's
+watch URL, with search fallback and an honest autoplay limitation. No media or
+microphone recordings are downloaded/uploaded by this flow.
+
+Confirmations accept exact short yes/no phrases, start a 10-second reply window
+after the spoken question and echo gap, and retain a timely response during decoding.
+No affirmative substring or silence can approve an action. Window handles, owner
+processes, and titles are remembered across confirmation and checked before closing.
+
+Validation for this update is source review and installation only. No automated
+tests, simulated commands, live microphone trials, or playback trials were run at
+the user's request. No measured recognition improvement is claimed. Earlier
+validation sections below describe older revisions.
+
 ## Productivity and performance update
 
 Added a local daily briefing, note and unfinished-task search, named timers, and

@@ -50,6 +50,29 @@ model sources. The latest productivity and performance changes were reviewed fro
 source only; tests, benchmarks, and live microphone checks were not run for this update.
 Earlier validation results are recorded separately in [the review](docs/REVIEW.md).
 
+## Natural speech and YouTube
+
+Say **Play Pavalamalli on YouTube**, **I want to listen to the song Pavalamalli**,
+or **Open YouTube and play Pavalamalli**. JARVIS opens the first matching video's
+watch page. Browser autoplay rules may still require pressing Play. If YouTube
+lookup fails, it opens search results with an explanation. No media is downloaded.
+Say **Play a song** and then the title when asked; no command prefix is needed
+for that reply. **Search for Pavalamalli on YouTube** keeps the search-results view.
+
+**Close the current tab** now asks **yes or no**. Say **Yes, confirm** or **No, cancel**.
+The 10-second answer window starts after the spoken question and a short echo pause.
+It executes as soon as an answer is recognized. Closing targets the original window;
+a changed or closed target is rejected.
+
+Final recognition now uses local multilingual Whisper, with bounded audio
+normalization and a short endpoint grace period to retain the end of a request.
+**Configuration → Names to recognize** accepts up to eight comma-separated song
+or artist names. These hints apply to music requests. Live preview captions may
+still change before the final recognized text appears.
+
+These changes received source review only. No tests or live microphone checks
+were run. [Read the voice guide](docs/VOICE.md).
+
 ## New productivity features
 
 Say **Daily briefing** for today's date, your unfinished task count, recent tasks,
@@ -115,7 +138,7 @@ These shortcuts work while JARVIS is focused; Hey JARVIS works while the app is 
 in the background too.
 
 Say **Confirm** / **Cancel**, or use the on-screen buttons, when requested. Confirmations
-expire after 30 seconds; another command clears them. Force-closing an application
+accept yes/no and expire 10 seconds after the question and echo pause; another supported command clears them. Force-closing an application
 can discard unsaved changes. Keyboard/window actions minimize JARVIS to act on the
 previous window.
 

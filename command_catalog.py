@@ -38,7 +38,7 @@ open_new_window|new window|open new window
 find_in_page|find in page|search in page|ctrl f
 go_back|go back|browser back
 go_forward|go forward|browser forward
-media_play_pause|play music|pause music|play pause|pause|resume music
+media_play_pause|pause music|play pause|pause|resume music
 media_next|next song|next track|skip song
 media_previous|previous song|previous track
 media_stop|stop music|stop media
@@ -85,6 +85,11 @@ for line in _ALIASES.strip().splitlines():
     COMMANDS.append(("Desktop", aliases[0].capitalize(), name.replace("_", " ").capitalize()))
 
 COMMANDS[:0] = [
+    ("Media", "Play Pavalamalli on YouTube", "Open the first matching video"),
+    ("Media", "I want to listen to the song Pavalamalli", "Understand a natural song request"),
+    ("Browser", "Close the current tab", "Ask yes or no before closing"),
+    ("Conversation", "Yes, confirm", "Approve the action JARVIS just asked about"),
+    ("Conversation", "No, cancel", "Cancel the pending action"),
     ("Productivity", "Daily briefing", "Today's date, unfinished tasks, and upcoming reminders"),
     ("Productivity", "Find notes about project", "Search your saved notes"),
     ("Productivity", "Find tasks about meeting", "Search unfinished tasks"),

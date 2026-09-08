@@ -2,7 +2,7 @@
 import re
 
 WAKE = re.compile(r"^(?:(?:hey|hello|hi|okay|ok)[\s,.:!?]+)?(?:jarvis|jar viss|jar vice)\b[\s,:.!?]*", re.I)
-POLITE = re.compile(r"^(?:please\s+|(?:can|could|would|will) you (?:please )?|i (?:want|need) you to )", re.I)
+POLITE = re.compile(r"^(?:please\s+|(?:can|could|would|will) you (?:please )?|i (?:want|need|would like) you to |i'd like you to )", re.I)
 PAYLOAD = re.compile(
     r"^(?:take a note|note down|remember that|write a note|jot this down|write in notes|"
     r"add to notes|note this down|write this down|dictate to notes|save to notes|"

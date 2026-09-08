@@ -15,10 +15,12 @@ from safe_math import evaluate
 from command_text import prepare_command
 from spoken_commands import normalize_spoken_command
 from productivity_commands import resolve as resolve_productivity
+from conversation import answer, CONFIRM_SECONDS
+from natural_commands import media_request, desktop_request
 
 logger = logging.getLogger(__name__)
 CONFIRM = {"shutdown_computer", "restart_computer", "sleep_computer", "lock_computer",
-           "close_application", "close_window", "delete_file"}
+           "close_application", "close_window", "close_tab", "delete_file"}
 FOLDERS = "desktop|documents|downloads|pictures|music|videos|screenshots"
 
 
@@ -26,6 +28,7 @@ FOLDERS = "desktop|documents|downloads|pictures|music|videos|screenshots"
 class Action:
     name: str
     execute: Callable[[], str]
+    description: str = ""
 
 
 def duration(text: str) -> float:
@@ -45,43 +48,91 @@ class CommandProcessor:
     def __init__(self, store: Store | None = None, actions=None):
         self.store = store or Store()
         self._actions = actions
-        self.pending: tuple[Action, float] | None = None
+        self.window_target = None
+        self.pending: tuple[Action, float | None] | None = None
+        self.media_followup: tuple[str, float | None] | None = None
 
     def action(self, name, *args):
+        if name in {"close_tab", "close_window"} and self.window_target is not None:
+            args = (dict(self.window_target),)
         def call():
             if self._actions is None:
                 self._actions = importlib.import_module("automation_tasks")
             return getattr(self._actions, name)(*args)
-        return Action(name, call)
+        description = ""
+        if name in {"close_tab", "close_window"} and args and isinstance(args[0], dict):
+            title = " ".join(args[0]["title"].split())[:85]
+            description = f"Close {'the tab in' if name == 'close_tab' else 'the window'} {title}?"
+        return Action(name, call, description)
 
-    def process(self, command: str) -> tuple[str, str]:
+    def defer_reply_window(self):
+        if self.pending:
+            self.pending = (self.pending[0], None)
+        if self.media_followup:
+            self.media_followup = (self.media_followup[0], None)
+
+    def start_reply_window(self):
+        now = time.monotonic()
+        if self.pending and self.pending[1] is None:
+            self.pending = (self.pending[0], now + CONFIRM_SECONDS)
+        if self.media_followup and self.media_followup[1] is None:
+            self.media_followup = (self.media_followup[0], now + 20)
+
+    def _request_confirmation(self, action):
+        self.pending = (action, time.monotonic() + CONFIRM_SECONDS)
+        question = action.description or {"close_tab": "Close the current tab?", "close_window": "Close the current window?"}.get(
+            action.name, "Do you want me to " + action.name.replace("_", " ") + "?")
+        return question + " Say yes or no.", "confirmation_required"
+
+    def _ask_song(self, platform):
+        self.media_followup = (platform, time.monotonic() + 20)
+        return "Which song or video? Say its name.", "media_question"
+
+    def process(self, command: str, received_at=None) -> tuple[str, str]:
         raw = command.strip()
         if not raw:
             return "Say Hey Jarvis followed by your command.", "no_input"
         text = normalize_spoken_command(prepare_command(raw))
         key = text.casefold().rstrip("?!.").strip()
+        received_at = time.monotonic() if received_at is None else received_at
+        reply = answer(text)
         try:
-            if key in ("confirm", "confirm action"):
+            if reply is not None:
                 pending, self.pending = self.pending, None
-                if pending is None or time.monotonic() > pending[1]:
-                    result = ("No active confirmation. Repeat the original command to try again.", "no_pending")
+                self.media_followup = None
+                if not reply:
+                    result = ("Cancelled.", "cancelled")
+                elif pending is None or (pending[1] is not None and received_at > pending[1]):
+                    result = ("No active confirmation. Tell me what you want to do.", "no_pending")
                 else:
                     result = (pending[0].execute(), pending[0].name)
-            elif key in ("cancel", "cancel action"):
-                self.pending = None
-                result = ("Pending action cancelled.", "cancelled")
             else:
-                self.pending = None
+                followup, self.media_followup = self.media_followup, None
                 action = self.resolve(text, key)
-                if action.name in CONFIRM:
-                    self.pending = (action, time.monotonic() + 30)
-                    result = (f"Confirm: {text}. This may interrupt work or change a file. "
-                              "Say confirm or cancel within 30 seconds.", "confirmation_required")
+                if (followup and (followup[1] is None or received_at <= followup[1])
+                        and action.name == "unknown"):
+                    media = media_request("play " + text)
+                    action = self.action(followup[0], media[1]) if media and media[1] else Action(
+                        "media_question", lambda: followup[0])
+                if action.name == "unknown" and self.pending:
+                    if self.pending[1] is None or received_at <= self.pending[1]:
+                        result = self._request_confirmation(self.pending[0])
+                    else:
+                        self.pending = None
+                        result = ("That confirmation expired. Tell me what you want to do.", "no_pending")
+                elif action.name in CONFIRM:
+                    result = self._request_confirmation(action)
                 else:
-                    result = (action.execute(), action.name)
+                    self.pending = None
+                    if action.name == "media_question":
+                        result = self._ask_song(action.execute())
+                    else:
+                        result = (action.execute(), action.name)
         except (ValueError, ZeroDivisionError, OverflowError) as exc:
+            self.pending = self.media_followup = None
             result = (f"Please check the command: {exc}", "invalid")
         except Exception:
+            self.pending = self.media_followup = None
             logger.exception("Command failed")
             result = ("That action could not finish. Check that the app, folder, or connection is available. "
                       "Details are in the local diagnostic log.", "error")
@@ -98,6 +149,13 @@ class CommandProcessor:
 
         if key in EXACT:
             return self.action(EXACT[key])
+        desktop = desktop_request(text)
+        if desktop and not desktop[1]:
+            return self.action(desktop[0])
+        media = media_request(text)
+        if media:
+            name, query = media
+            return self.action(name, query) if query else Action("media_question", lambda: name)
         productivity = resolve_productivity(text, key, self.store, duration)
         if productivity is not None:
             return Action(*productivity)
@@ -252,13 +310,16 @@ class CommandProcessor:
         m = match(r"(?:go to|visit)\s+(.+)")
         if m:
             return self.action("open_website", m[1])
+        if desktop:
+            name, args = desktop
+            return self.action(name, *args)
         m = match(r"close\s+(.+)")
         if m:
             return self.action("close_application", m[1])
         m = match(r"(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+(?:app|application|browser))?")
         if m:
             return self.action("open_application", m[1])
-        return Action("unknown", lambda: "That command is not supported. Please choose an example in Protocols.")
+        return Action("unknown", lambda: "I couldn't match that request. Tell me the action and what it is for, or say help.")
 
     @staticmethod
     def _time_at(place):

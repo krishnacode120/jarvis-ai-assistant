@@ -26,6 +26,7 @@ class Settings:
     speech_rate: int = 175
     language: str = "en-IN"
     recognition_profile: str = "en-in"
+    speech_vocabulary: str = ""
     microphone_gain: int = 100
     subtitles_enabled: bool = True
     direct_listening: bool = True
@@ -84,6 +85,8 @@ class Store:
                     valid = value is None or (type(value) is int and value >= 0)
                 if field.name == "recognition_profile":
                     valid = value in ("en-in", "en-us", "en-us-light") if type(value) is str else False
+                if field.name == "speech_vocabulary":
+                    valid = type(value) is str and len(value) <= 300
                 if field.name == "microphone_gain":
                     valid = type(value) is int and 50 <= value <= 300
                 if field.name == "command_gap_seconds":

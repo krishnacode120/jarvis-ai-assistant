@@ -38,6 +38,10 @@ class VoiceEngine:
         self._recognition_profile = None
         self._command_transcriber = None
         self._transcribing = threading.Event()
+        self._capturing = threading.Event()
+        self._confirmation = threading.Event()
+        self._media_reply = threading.Event()
+        self.command_started_at = 0.0
         self._direct_allowed = threading.Event()
         self._sleeping = threading.Event()
         self._listen_generation = 0
@@ -59,6 +63,18 @@ class VoiceEngine:
         return self._transcribing.is_set()
 
     @property
+    def is_busy(self):
+        return self._busy.is_set()
+
+    @property
+    def is_capturing(self):
+        return self._capturing.is_set()
+
+    @property
+    def listening_gap(self):
+        return 0.6 if self._confirmation.is_set() else self.settings.command_gap_seconds
+
+    @property
     def pause_remaining(self):
         return max(0.0, self._quiet_until - time.monotonic())
 
@@ -67,7 +83,7 @@ class VoiceEngine:
 
     def pause_listening(self):
         with self._thread_lock:
-            self._quiet_until = max(self._quiet_until, time.monotonic() + self.settings.command_gap_seconds)
+            self._quiet_until = max(self._quiet_until, time.monotonic() + self.listening_gap)
 
     @staticmethod
     def available():
@@ -80,12 +96,14 @@ class VoiceEngine:
             self.pause_listening()
             self._busy.clear()
 
-    def arm_command(self, seconds=15):
+    def arm_command(self, seconds=15, confirmation=False, media=False):
         """Accept the next phrase after any reply has finished."""
         with self._thread_lock:
             self._listen_generation += 1
             self._sleeping.clear()
             self._arm_seconds = max(1.0, min(float(seconds), 30.0))
+            (self._confirmation.set if confirmation else self._confirmation.clear)()
+            (self._media_reply.set if media else self._media_reply.clear)()
             self._disarm.clear()
             self._arm.set()
 
@@ -93,6 +111,8 @@ class VoiceEngine:
         with self._thread_lock:
             self._listen_generation += 1
             self._arm.clear()
+            self._confirmation.clear()
+            self._media_reply.clear()
             self._disarm.set()
 
     def listen_forever(self, stopped, on_command, on_state, on_partial, on_level,
@@ -145,7 +165,7 @@ class VoiceEngine:
             if self._command_transcriber is None:
                 from command_transcriber import CommandTranscriber
                 self._command_transcriber = CommandTranscriber()
-            self.recognition_name = "Whisper / " + RECOGNITION_PROFILES[profile][0]
+            self.recognition_name = "Whisper multilingual / " + RECOGNITION_PROFILES[profile][0]
         except Exception as exc:
             logger.exception("Speech model initialization failed")
             raise VoiceUnavailable("Speech models could not load. Close JARVIS and run Enable Voice.cmd. See jarvis.log.") from exc
@@ -177,7 +197,12 @@ class VoiceEngine:
             rate = int(info["default_samplerate"])
             frames = max(800, int(rate * 0.05))
             recognizer = KaldiRecognizer(self._recognition_model, rate)
+            recognizer.SetWords(True)
             recording = bytearray()
+            phrase_results = []
+            endpoint_pending = False
+            endpoint_due = 0.0
+            recognized_start = None
             has_signal = False
             deadline = resume_window = 0.0
             suspended = False
@@ -193,8 +218,13 @@ class VoiceEngine:
                         return
 
             def reset_phrase():
-                nonlocal has_signal, last_partial
+                nonlocal has_signal, last_partial, endpoint_pending, endpoint_due, recognized_start
                 recognizer.Reset()
+                phrase_results.clear()
+                endpoint_pending = False
+                endpoint_due = 0.0
+                recognized_start = None
+                self._capturing.clear()
                 recording.clear()
                 has_signal = False
                 last_partial = ""
@@ -204,7 +234,9 @@ class VoiceEngine:
                         and not self._sleeping.is_set())
 
             def ready_state():
-                if deadline or direct_mode():
+                if deadline and self._confirmation.is_set():
+                    on_state("listening", "Ready - say yes or no")
+                elif deadline or direct_mode():
                     on_state("listening", "Ready - speak one command")
                 else:
                     on_state("standby", 'Ready - say "Hey Jarvis" and your command')
@@ -247,8 +279,10 @@ class VoiceEngine:
                             reset_phrase()
                             clear_audio()
                             ready_state()
-                    if deadline and now > deadline:
+                    if deadline and now > deadline and not has_signal:
                         deadline = 0.0
+                        self._confirmation.clear()
+                        self._media_reply.clear()
                         reset_phrase()
                         ready_state()
                     if last_direct != direct_mode():
@@ -273,7 +307,9 @@ class VoiceEngine:
                         samples = array("h", (max(-32768, min(32767, round(n * gain))) for n in samples))
                         data = samples.tobytes()
                     level, quality = audio_quality(samples)
-                    has_signal = has_signal or level > 0.04
+                    if level > 0.04:
+                        has_signal = True
+                        self._capturing.set()
                     if now - last_level >= 0.1:
                         on_level(level)
                         if quality != last_quality:
@@ -289,42 +325,77 @@ class VoiceEngine:
                         on_quality("Use one command under 30 seconds, then pause")
                         self.pause_listening()
                         continue
-                    if not recognizer.AcceptWaveform(data):
+                    if recognizer.AcceptWaveform(data):
+                        result = json.loads(recognizer.Result())
+                        if result.get("text"):
+                            if recognized_start is None:
+                                recognized_start = now
+                            phrase_results.append(result)
+                        endpoint_pending = True
+                        endpoint_due = now + (0.15 if self._confirmation.is_set() else 0.45)
+                        last_partial = ""
+                    else:
                         partial = json.loads(recognizer.PartialResult()).get("partial", "")
                         if partial and partial != last_partial:
+                            if recognized_start is None:
+                                recognized_start = now
                             has_signal = True
+                            self._capturing.set()
+                            endpoint_pending = False
                             last_partial = partial
-                            on_transcript(partial, False)
-                            on_partial(partial)
-                            if deadline:
-                                deadline = now + 15
+                            caption = " ".join([row["text"] for row in phrase_results] + [partial])
+                            on_transcript(caption, False)
+                            on_partial(caption)
+                    # Vosk's first endpoint is only a candidate. Preserve audio
+                    # across a short thinking pause before a name or platform.
+                    if not endpoint_pending or now < endpoint_due:
                         continue
-                    preview = json.loads(recognizer.Result()).get("text", "").strip()
+                    tail = json.loads(recognizer.FinalResult())
+                    if tail.get("text"):
+                        phrase_results.append(tail)
+                    preview = " ".join(row["text"] for row in phrase_results).strip()
+                    words = [word for row in phrase_results for word in row.get("result", [])]
                     pcm = bytes(recording)
                     contains_speech = bool(preview) or has_signal
-                    reset_phrase()
-                    if not contains_speech or len(pcm) < rate // 2:
-                        continue
+                    self.command_started_at = recognized_start if recognized_start is not None else now
                     generation = self._listen_generation
                     armed = bool(deadline)
                     direct = direct_mode()
-                    on_state("transcribing", "Understanding one command - please wait")
                     self._transcribing.set()
+                    reset_phrase()
+                    if not contains_speech or len(pcm) < rate // 2:
+                        self._transcribing.clear()
+                        continue
+                    on_state("transcribing", "Understanding one command - please wait")
                     try:
-                        text = self._command_transcriber.transcribe(pcm, rate)
+                        from conversation import answer
+                        from command_text import prepare_command
+                        short_reply = answer(prepare_command(preview))
+                        # Clear short yes/no answers do not need slow Whisper
+                        # decoding. Never constrain a recognizer to invent yes.
+                        if (self._confirmation.is_set() and short_reply is not None and words
+                                and all(word.get("conf", 0) >= 0.9 for word in words)
+                                and len(words) <= 4):
+                            text = preview
+                        else:
+                            text = self._command_transcriber.transcribe(
+                                pcm, rate, self.settings.speech_vocabulary,
+                                ("play " + preview) if self._media_reply.is_set() else preview)
                     except Exception:
+                        self._transcribing.clear()
                         logger.exception("Command transcription failed")
                         on_quality("Could not transcribe - speak again after Ready")
                         self.pause_listening()
                         continue
                     finally:
-                        self._transcribing.clear()
                         clear_audio()
                         overflow.clear()
                     if (stopped.is_set() or self._closed.is_set() or self._busy.is_set()
                             or generation != self._listen_generation):
+                        self._transcribing.clear()
                         continue
                     if not text:
+                        self._transcribing.clear()
                         on_quality("No clear command - speak again after Ready")
                         self.pause_listening()
                         continue
@@ -334,6 +405,7 @@ class VoiceEngine:
                         self._sleeping.clear()
                         text = text[wake.end():].strip()
                     elif not armed and not (direct and direct_mode()):
+                        self._transcribing.clear()
                         on_state("standby", 'Heard only - say "Hey Jarvis" first, or activate the JARVIS window')
                         self.pause_listening()
                         continue
@@ -341,10 +413,12 @@ class VoiceEngine:
                         deadline = 0.0
                         self.disarm()
                         self._sleeping.set()
+                        self._transcribing.clear()
                         self.speak("Standing by. Say Hey Jarvis when you need me.")
                         self.pause_listening()
                         continue
                     if not text:
+                        self._transcribing.clear()
                         self.speak("Yes. Wait for Ready, then tell me your command.")
                         self.arm_command()
                         self.pause_listening()
@@ -356,8 +430,10 @@ class VoiceEngine:
                     on_partial(command)
                     with self._thread_lock:
                         if generation != self._listen_generation or stopped.is_set() or self._closed.is_set():
+                            self._transcribing.clear()
                             continue
                         self._busy.set()
+                        self._transcribing.clear()
                         deadline = 0.0
                         on_state("processing", "Command accepted - working")
                         on_command(command)
@@ -366,6 +442,7 @@ class VoiceEngine:
             raise VoiceUnavailable("Microphone unavailable. Choose an input in Configuration and allow access in Windows.") from exc
         finally:
             self._transcribing.clear()
+            self._capturing.clear()
             on_level(0.0)
 
     def _caption(self, state, text=""):
@@ -402,7 +479,7 @@ class VoiceEngine:
     def stop_speech(self):
         with self._thread_lock:
             self._speech_stop.set()
-            self._quiet_until = time.monotonic() + self.settings.command_gap_seconds
+            self._quiet_until = time.monotonic() + self.listening_gap
             self._clear_speech_queue()
             self._caption("stopped")
             try:
@@ -473,7 +550,7 @@ class VoiceEngine:
                 finally:
                     self._caption("stopped" if self._speech_stop.is_set() else caption_state)
                     with self._thread_lock:
-                        self._quiet_until = time.monotonic() + self.settings.command_gap_seconds
+                        self._quiet_until = time.monotonic() + self.listening_gap
                         self._speaking = False
         except Exception:
             logger.exception("Speech output could not initialize")
@@ -488,7 +565,7 @@ class VoiceEngine:
             if com is not None:
                 com.CoUninitialize()
             with self._thread_lock:
-                self._quiet_until = time.monotonic() + self.settings.command_gap_seconds
+                self._quiet_until = time.monotonic() + self.listening_gap
                 self._speaking = False
                 self._clear_speech_queue()
                 self._speech_thread = None
