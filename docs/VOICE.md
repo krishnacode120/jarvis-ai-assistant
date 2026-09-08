@@ -53,9 +53,12 @@ the pause between commands (default 3 seconds, adjustable from 1–10 seconds), 
 boost (50–300%), recognition profile, and subtitle visibility. Start with 100% boost;
 raise it only for quiet speech. Lower it if the dashboard reports clipping.
 
-After selecting a recognition profile that is not installed, close JARVIS and run
-**Start JARVIS.cmd** to download that profile. Changes to the microphone or profile
-reconnect an active voice worker after it stops.
+The desktop shortcut runs **Start JARVIS.cmd** so missing packages and models are
+installed before the app opens. If a selected speech profile or the command model
+is missing inside the app, the microphone worker downloads it and continues loading.
+The dashboard shows setup progress; a failed download explains how to retry with
+**Enable microphone**. Changes to the microphone or profile reconnect an active
+voice worker after it stops.
 
 The caption panel stays available across all five tabs. Microphone captions update
 while speaking. **Preview** is the preliminary text; **Recognized** is the final

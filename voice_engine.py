@@ -103,12 +103,36 @@ class VoiceEngine:
             return
         if not self.available():
             raise VoiceUnavailable("Speech packages are missing. Close JARVIS and run Enable Voice.cmd.")
-        from voice_assets import recognition_path, recognition_ready, RECOGNITION_PROFILES
+        from voice_assets import (
+            recognition_path, recognition_ready, command_model_path, command_model_ready,
+            install_recognition, install_command_model, RECOGNITION_PROFILES,
+        )
         from speech_input import audio_quality
         from array import array
         profile = self.settings.recognition_profile
-        if not recognition_ready(profile=profile):
-            raise VoiceUnavailable("Speech model is missing. Close JARVIS and run Start JARVIS.cmd.")
+        logger.info("Voice startup: profile=%s, model_directory=%s", profile, recognition_path(profile).parent)
+        # The desktop launcher normally installs these. Recover here as well for
+        # direct launches, newly selected profiles, and interrupted installations.
+        try:
+            if not recognition_ready(profile=profile):
+                path = recognition_path(profile)
+                logger.warning("Installing missing recognition model for %s at %s", profile, path)
+                on_state("loading", f"Installing {RECOGNITION_PROFILES[profile][0]} speech model - please wait")
+                install_recognition(profile)
+            if stopped.is_set() or self._closed.is_set():
+                return
+            if not command_model_ready():
+                logger.warning("Installing missing command model at %s", command_model_path())
+                on_state("loading", "Installing command speech model - this download can take several minutes")
+                install_command_model()
+        except Exception as exc:
+            logger.exception("Speech model recovery failed for profile %s at %s", profile, recognition_path(profile))
+            raise VoiceUnavailable(
+                "Speech model setup could not finish. Check your internet connection, then press Enable microphone "
+                f"to retry. Model folder: {recognition_path(profile).parent}. Details are in jarvis.log."
+            ) from exc
+        if stopped.is_set() or self._closed.is_set():
+            return
         try:
             import sounddevice as sd
             from vosk import Model, KaldiRecognizer, SetLogLevel
@@ -187,6 +211,7 @@ class VoiceEngine:
 
             with sd.RawInputStream(samplerate=rate, blocksize=frames, device=device,
                                    dtype="int16", channels=1, callback=callback):
+                logger.info("Microphone ready: profile=%s, sample_rate=%s", profile, rate)
                 ready_state()
                 while not stopped.is_set() and not self._closed.is_set():
                     now = time.monotonic()

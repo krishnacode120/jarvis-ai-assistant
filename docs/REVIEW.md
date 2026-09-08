@@ -5,6 +5,19 @@ speech, captions, typed commands, a five-page workspace, persistent tasks and
 notes, timers and reminders, desktop automation, command history, and optional
 Ollama questions. Existing user data and the earlier project changes were kept.
 
+## Missing-model startup recovery
+
+The desktop shortcut previously launched main.py directly and skipped the setup
+launcher. It now opens Start JARVIS.cmd, which installs missing dependencies and
+models before starting the interface. The microphone worker also recovers missing
+recognition and command models, including after a profile change. Download failures
+remain visible on the dashboard and log the exact model location.
+
+The reported missing-model screen was reviewed alongside local files and shortcut
+configuration. The selected Indian English model files were present during this
+review, so the exact cause of the earlier missing-file result was not established.
+No tests or live microphone checks were run for this repair.
+
 ## Latest pause and command fixes
 
 The microphone discards audio while transcribing, executing, replying, and waiting

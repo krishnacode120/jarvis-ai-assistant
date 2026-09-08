@@ -6,7 +6,9 @@ recognition, a downloaded neural voice, and a reactor-style interface.
 ## Turn it on and speak
 
 Double-click **JARVIS Desktop Assistant** on your desktop or **Start JARVIS.cmd**.
-The microphone starts automatically unless disabled in Configuration. JARVIS uses
+The desktop shortcut runs the setup launcher first, installing any missing model
+files before opening the app. The microphone starts automatically unless disabled
+in Configuration. JARVIS uses
 the downloaded **Alan British English neural voice**, with Windows speech as a fallback.
 
 Say **“Hey Jarvis, open Chrome”**, or say **“Hey Jarvis”**, wait for its reply, and

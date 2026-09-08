@@ -1096,7 +1096,7 @@ class JARVISWindow(QMainWindow):
         self._voice_error = message
         self._greet_on_ready = False
         self._voice_mode = "error"
-        self._voice_hint = "Microphone needs attention"
+        self._voice_hint = message
         self.live_hint.setText(message)
         self._notice(message)
         self._focus_command()
